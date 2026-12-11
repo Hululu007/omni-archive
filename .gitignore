@@ -1,0 +1,42 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+coverage/
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# macOS / OS
+.DS_Store
+*.swp
+
+# Platform build outputs
+android/.gradle/
+android/local.properties
+android/key.properties
+android/**/*.jks
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+macos/Pods/
+macos/Flutter/ephemeral/
+windows/flutter/ephemeral/
+linux/flutter/ephemeral/
+
+# ==============================================================================
+# Personal Preloaded Data Sources (NEVER commit to open-source repository!)
+# Put your private Wenku8 / Legado / Venera / HGhub source bundle here for
+# personal preloaded builds. Open-source releases omit these files so users
+# import their own sources through the in-app Source Hub.
+# ==============================================================================
+assets/sources/personal_bundle.json
+assets/sources/personal_*.json
+config/personal_sources.json
+*.personal.json

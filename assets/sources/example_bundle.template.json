@@ -1,0 +1,95 @@
+{
+  "schema": "omni-archive-bundle/v1",
+  "name": "OmniArchive 示例数据源包模板",
+  "description": "仅用于演示四大协议的数据源配置格式，所有地址均为 RFC 2606 保留示例域名。",
+  "exportedAt": "2026-12-08T00:00:00Z",
+  "sources": [
+    {
+      "id": "wenku8_template",
+      "name": "轻小说文库（接口配置模板）",
+      "protocol": "wenku8",
+      "mediaModes": ["novel"],
+      "version": "1.0.0",
+      "author": "user",
+      "description": "兼容 Wenku8 XML 目录/搜索/正文插图协议，填入你自有的中继或原生运行库通道即可启用。",
+      "enabled": true,
+      "mature": false,
+      "config": {
+        "transport": "http_relay",
+        "baseUrl": "https://example.invalid/wenku8/api",
+        "imageBaseUrl": "https://example.invalid/wenku8/img",
+        "method": "POST",
+        "charset": "utf-8"
+      },
+      "defaultHeaders": {
+        "User-Agent": "OmniArchive/0.1"
+      }
+    },
+    {
+      "id": "legado_template",
+      "name": "Legado 书源示例",
+      "protocol": "legado",
+      "mediaModes": ["novel"],
+      "version": "1.0.0",
+      "author": "community",
+      "description": "标准 Legado JSON 书源规则示例（支持 JSONPath / CSS / Regex）。",
+      "enabled": true,
+      "mature": false,
+      "config": {
+        "bookSourceName": "示例书源",
+        "bookSourceUrl": "https://example.invalid",
+        "bookSourceType": 0,
+        "searchUrl": "https://example.invalid/api/search?q={{key}}&page={{page}}",
+        "ruleSearch": {
+          "bookList": "$.items",
+          "name": "$.title",
+          "author": "$.author",
+          "bookUrl": "$.url",
+          "coverUrl": "$.cover",
+          "intro": "$.intro"
+        },
+        "ruleToc": {
+          "chapterList": "$.chapters",
+          "chapterName": "$.title",
+          "chapterUrl": "$.url"
+        },
+        "ruleContent": {
+          "content": "$.body"
+        }
+      }
+    },
+    {
+      "id": "venera_template",
+      "name": "Venera 漫画源示例",
+      "protocol": "veneraJs",
+      "mediaModes": ["manga"],
+      "version": "1.0.0",
+      "author": "community",
+      "description": "兼容 Venera / Venera-Next 单文件 ComicSource JS 插件格式。",
+      "enabled": true,
+      "mature": false,
+      "config": {
+        "key": "minimal_comic_example",
+        "minAppVersion": "1.16.0",
+        "script": "class MinimalExample extends ComicSource { name = 'Minimal Example'; key = 'minimal_comic_example'; version = '1.0.0'; minAppVersion = '1.16.0'; }"
+      }
+    },
+    {
+      "id": "hghub_template",
+      "name": "HGhub HPP 1.0 影视/动漫源示例",
+      "protocol": "hghubHpp",
+      "mediaModes": ["video", "anime"],
+      "version": "1.0.0",
+      "author": "community",
+      "description": "兼容 HGhub HPP 1.0 单文件 JS 插件及 manifest.json / subs/vod.json 订阅源。",
+      "enabled": true,
+      "mature": false,
+      "config": {
+        "protocol": 1,
+        "kind": "source",
+        "endpoint": "https://example.invalid",
+        "script": "export const meta = { id: 'example_vod', name: 'Example VOD', version: '1.0.0', protocol: 1 }; export default function(hg) { return {}; }"
+      }
+    }
+  ]
+}
