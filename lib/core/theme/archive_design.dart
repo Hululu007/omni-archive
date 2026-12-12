@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'archive_motion.dart';
 
 /// Authentic Wenku8_Flutter editorial / archival design tokens.
 /// Warm off-white paper canvas, thin rules, monospace archive codes,
@@ -203,7 +206,7 @@ class ArchiveSection extends StatelessWidget {
   }
 }
 
-class ArchivePanel extends StatelessWidget {
+class ArchivePanel extends StatefulWidget {
   const ArchivePanel({
     super.key,
     required this.child,
@@ -222,30 +225,63 @@ class ArchivePanel extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<ArchivePanel> createState() => _ArchivePanelState();
+}
+
+class _ArchivePanelState extends State<ArchivePanel> {
+  bool _pressed = false;
+  bool _cancelledPress = false;
+
+  @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final bg =
-        backgroundColor ??
+        widget.backgroundColor ??
         (dark ? ArchiveDesign.darkSurface : ArchiveDesign.surface);
     final border =
-        borderColor ??
+        widget.borderColor ??
         (dark ? ArchiveDesign.darkOutline : ArchiveDesign.hairline);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: BorderRadius.circular(widget.radius),
       side: BorderSide(color: border, width: 0.7),
     );
 
-    return Material(
+    final panel = Material(
       color: bg,
       shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: onTap == null
-          ? Padding(padding: padding, child: child)
+      child: widget.onTap == null
+          ? Padding(padding: widget.padding, child: widget.child)
           : InkWell(
-              onTap: onTap,
-              child: Padding(padding: padding, child: child),
+              splashFactory: NoSplash.splashFactory,
+              splashColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              hoverColor: Colors.transparent,
+              onTapCancel: () => _cancelledPress = true,
+              onHighlightChanged: (pressed) => setState(() {
+                _pressed = pressed;
+                if (pressed) _cancelledPress = false;
+              }),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                widget.onTap!();
+              },
+              child: Padding(padding: widget.padding, child: widget.child),
             ),
+    );
+
+    if (widget.onTap == null) return panel;
+    return AnimatedScale(
+      scale: _pressed && !reduceMotion ? 0.975 : 1.0,
+      duration: reduceMotion || _cancelledPress
+          ? Duration.zero
+          : _pressed
+          ? ArchiveMotion.contact
+          : ArchiveMotion.enter,
+      curve: ArchiveMotion.settle,
+      child: panel,
     );
   }
 }

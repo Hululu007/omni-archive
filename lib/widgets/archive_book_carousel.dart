@@ -13,6 +13,7 @@ import '../core/theme/archive_motion.dart';
 import 'archive_cover_art.dart';
 import 'archive_scroll_simulation.dart';
 import 'archive_shelf_geometry.dart';
+import 'liquid_glass_ui.dart';
 
 /// 3D Oblique Archival Bookshelf Carousel for Novel & Manga modes.
 /// Faithfully implements Wenku8_Flutter's white spine queue, oblique cover
@@ -220,11 +221,10 @@ class _ArchiveBookCarouselState extends State<ArchiveBookCarousel> {
                         (idx < 0 ? idx + widget.items.length : idx) + 1;
                     return Column(
                       children: [
-                        InkWell(
+                        JellyTapSurface(
                           key: const ValueKey('archive-book-open-bar'),
-                          borderRadius: BorderRadius.circular(
-                            ArchiveDesign.panelRadius,
-                          ),
+                          pressedScale: 0.985,
+                          borderRadius: ArchiveDesign.panelRadius,
                           onTap: () => widget.onOpen(item),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(

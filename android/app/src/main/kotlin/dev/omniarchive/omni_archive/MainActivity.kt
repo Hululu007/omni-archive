@@ -1,7 +1,9 @@
 package dev.omniarchive.omni_archive
 
 import android.content.Context
+import android.content.res.Configuration
 import android.net.ConnectivityManager
+import android.os.Bundle
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -25,6 +27,33 @@ class MainActivity : FlutterActivity() {
 
     private val jsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ttsController: AndroidTtsController? = null
+    private var refreshRate: HighRefreshRateController? = null
+    private var frameRateHandler: FrameRateChannelHandler? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        refreshRate = HighRefreshRateController(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshRate?.start()
+    }
+
+    override fun onPause() {
+        refreshRate?.stop()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refreshRate?.refresh()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshRate?.refresh()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -32,6 +61,11 @@ class MainActivity : FlutterActivity() {
         ttsController?.dispose()
         ttsController = AndroidTtsController(
             applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+        frameRateHandler?.dispose()
+        frameRateHandler = FrameRateChannelHandler(
+            this,
             flutterEngine.dartExecutor.binaryMessenger,
         )
 
@@ -136,6 +170,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        refreshRate?.stop()
+        refreshRate = null
+        frameRateHandler?.dispose()
+        frameRateHandler = null
         ttsController?.dispose()
         ttsController = null
         jsScope.cancel()

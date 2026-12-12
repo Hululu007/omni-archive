@@ -13,6 +13,7 @@ import '../../core/reader/text_processing_service.dart';
 import '../../core/sources/remote_image_headers.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/archive_design.dart';
+import '../../core/theme/archive_motion.dart';
 import '../../widgets/glass_dock.dart';
 import '../../widgets/liquid_glass_ui.dart';
 
@@ -71,7 +72,8 @@ class NovelReaderPage extends StatefulWidget {
   State<NovelReaderPage> createState() => _NovelReaderPageState();
 }
 
-class _NovelReaderPageState extends State<NovelReaderPage> {
+class _NovelReaderPageState extends State<NovelReaderPage>
+    with SingleTickerProviderStateMixin {
   static const _prefsKey = 'omni_archive_novel_reader_prefs_v1';
   static const List<String> _bodyFontFallback = [
     'PingFang SC',
@@ -83,6 +85,13 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
   late int _chapterIndex;
   bool _chromeVisible = true;
+  late final AnimationController _chromeController;
+  final GlobalKey<SelectionAreaState> _selectionAreaKey =
+      GlobalKey<SelectionAreaState>();
+  bool _hasTextSelection = false;
+  bool _scrollGesture = false;
+  double _edgeDrag = 0;
+  bool _boundaryQueued = false;
   late final NovelTtsService _tts;
   bool _pendingTtsAutoStart = false;
   double _fontSize = 19.0;
@@ -118,6 +127,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   void initState() {
     super.initState();
     _chapterIndex = widget.initialChapterIndex;
+    _chromeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      reverseDuration: ArchiveMotion.exit,
+      value: 1,
+    );
     _pageController = PageController();
     _tts = NovelTtsService()
       ..onChapterFinished = _handleTtsChapterFinished;
@@ -242,8 +257,29 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     } catch (_) {}
   }
 
+  void _setChromeVisible(bool visible) {
+    if (_chromeVisible == visible) return;
+    setState(() => _chromeVisible = visible);
+    final reduceMotion =
+        widget.controller.performance.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      _chromeController.value = visible ? 1 : 0;
+    } else if (visible) {
+      unawaited(_chromeController.forward());
+    } else {
+      unawaited(_chromeController.reverse());
+    }
+  }
+
+  void _clearSelection() {
+    _selectionAreaKey.currentState?.selectableRegion.clearSelection();
+    _hasTextSelection = false;
+  }
+
   @override
   void dispose() {
+    _chromeController.dispose();
     _tts.dispose();
     _scrollController.dispose();
     _pageController?.dispose();
@@ -554,19 +590,31 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     required int safeIdx,
     required int pageCount,
   }) {
+    // 1. If user has highlighted text via long-press SelectionArea, a tap clears it first.
+    if (_hasTextSelection) {
+      _clearSelection();
+      return;
+    }
+
+    // 2. When chrome controls are open, tapping anywhere on the reading surface
+    // (including left/right edges) smoothly dismisses chrome instead of turning pages.
+    if (_chromeVisible) {
+      _setChromeVisible(false);
+      return;
+    }
+
     final x = details.localPosition.dx;
-    final leftZone = x < width * 0.30;
-    final rightZone = x > width * 0.70;
+    final leftZone = x < width * 0.28;
+    final rightZone = x > width * 0.72;
 
     if (_readMode == _NovelReadMode.paged) {
       if (leftZone) {
-        if (_chromeVisible) setState(() => _chromeVisible = false);
         if (_currentPageIndex > 0) {
           unawaited(
             _pageController?.animateToPage(
               _currentPageIndex - 1,
               duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
+              curve: ArchiveMotion.ease,
             ),
           );
         } else if (safeIdx > 0) {
@@ -575,13 +623,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
         return;
       }
       if (rightZone) {
-        if (_chromeVisible) setState(() => _chromeVisible = false);
         if (_currentPageIndex + 1 < pageCount) {
           unawaited(
             _pageController?.animateToPage(
               _currentPageIndex + 1,
               duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
+              curve: ArchiveMotion.ease,
             ),
           );
         } else if (safeIdx + 1 < item.primaryEntries.length) {
@@ -593,21 +640,48 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       if (_scrollController.hasClients) {
         final vh = MediaQuery.sizeOf(context).height * 0.78;
         final delta = rightZone ? vh : -vh;
+        final pos = _scrollController.position;
+        if (rightZone &&
+            pos.extentAfter <= 1 &&
+            safeIdx + 1 < item.primaryEntries.length) {
+          _jumpToChapter(item, safeIdx + 1);
+          return;
+        }
+        if (leftZone && pos.pixels <= 1 && safeIdx > 0) {
+          _jumpToChapter(item, safeIdx - 1);
+          return;
+        }
         final target = (_scrollController.offset + delta).clamp(
           0.0,
-          _scrollController.position.maxScrollExtent,
+          pos.maxScrollExtent,
         );
         unawaited(
           _scrollController.animateTo(
             target,
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
+            duration: const Duration(milliseconds: 220),
+            curve: ArchiveMotion.ease,
           ),
         );
       }
       return;
     }
-    setState(() => _chromeVisible = !_chromeVisible);
+
+    // Default scroll mode (or center zone in paged mode): immediately reveal chrome!
+    _setChromeVisible(true);
+  }
+
+  void _continueChapterFromEdge(MediaArchiveItem item, int safeIdx, int delta) {
+    if (_boundaryQueued || _loadingChapter) return;
+    final target = safeIdx + delta;
+    if (target < 0 || target >= item.primaryEntries.length) return;
+    _boundaryQueued = true;
+    _scrollGesture = false;
+    _edgeDrag = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _boundaryQueued = false;
+      if (!mounted) return;
+      _jumpToChapter(item, target);
+    });
   }
 
   /// In-reader book source switcher (笔书阁 `ChangeBookSourceActivity` style)
@@ -620,78 +694,73 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       return;
     }
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => Theme(
-        data: _paperTheme(context),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: LiquidGlassSurface(
-            borderRadius: 28,
-            blurSigma: 24,
-            opacity: 0.84,
-            tintColor: _paper == _ReaderPaper.night
-                ? ArchiveDesign.darkSurface
-                : _paper.bg,
-            child: _ChangeBookSourceSheet(
-              controller: widget.controller,
-              item: item,
-              sources: novelSources,
-              onSelected: (candidate) async {
-                Navigator.pop(sheetCtx);
-                final src = widget.controller.findSourceById(candidate.sourceId);
-                if (src == null) return;
+    final perf = widget.controller.performance;
+    final isNight = _paper == _ReaderPaper.night;
+    unawaited(
+      showJellySheet<void>(
+        context: context,
+        reduceMotion: perf.reduceMotion,
+        blurEnabled: perf.glassBlur,
+        tintColor: isNight ? ArchiveDesign.darkSurface : _paper.bg,
+        maxHeightFactor: 0.72,
+        builder: (sheetCtx) => Theme(
+          data: _paperTheme(context),
+          child: _ChangeBookSourceSheet(
+            controller: widget.controller,
+            item: item,
+            sources: novelSources,
+            onSelected: (candidate) async {
+              Navigator.pop(sheetCtx);
+              final src = widget.controller.findSourceById(candidate.sourceId);
+              if (src == null) return;
+              setState(() {
+                _loadingChapter = true;
+                _chapterError = null;
+              });
+              try {
+                final probe = item.copyWith(
+                  sourceId: candidate.sourceId,
+                  sourceLabel: candidate.sourceLabel,
+                  remoteId: candidate.remoteId,
+                  detailLoaded: false,
+                );
+                final detailed = await widget.controller.mediaRuntime
+                    .fetchDetail(src, probe);
+                final mergedAlts = [
+                  ...item.alternateSources,
+                  if (!item.alternateSources.any(
+                    (c) => c.sourceId == candidate.sourceId,
+                  ))
+                    candidate,
+                ];
+                final updated = detailed.copyWith(
+                  alternateSources: mergedAlts,
+                );
+                widget.controller.addImportedItem(updated);
+                if (!mounted) return;
+                final newLen = updated.primaryEntries.length;
+                final nextIdx = newLen == 0
+                    ? 0
+                    : _chapterIndex.clamp(0, newLen - 1);
                 setState(() {
-                  _loadingChapter = true;
-                  _chapterError = null;
+                  _chapterIndex = nextIdx;
+                  _loadingChapter = false;
                 });
-                try {
-                  final probe = item.copyWith(
-                    sourceId: candidate.sourceId,
-                    sourceLabel: candidate.sourceLabel,
-                    remoteId: candidate.remoteId,
-                    detailLoaded: false,
-                  );
-                  final detailed = await widget.controller.mediaRuntime
-                      .fetchDetail(src, probe);
-                  final mergedAlts = [
-                    ...item.alternateSources,
-                    if (!item.alternateSources.any(
-                      (c) => c.sourceId == candidate.sourceId,
-                    ))
-                      candidate,
-                  ];
-                  final updated = detailed.copyWith(
-                    alternateSources: mergedAlts,
-                  );
-                  widget.controller.addImportedItem(updated);
-                  if (!mounted) return;
-                  final newLen = updated.primaryEntries.length;
-                  final nextIdx = newLen == 0
-                      ? 0
-                      : _chapterIndex.clamp(0, newLen - 1);
-                  setState(() {
-                    _chapterIndex = nextIdx;
-                    _loadingChapter = false;
-                  });
-                  unawaited(_ensureChapterLoaded(updated, nextIdx, force: true));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('已切换书源至「${candidate.sourceLabel}」'),
-                    ),
-                  );
-                } catch (e) {
-                  if (!mounted) return;
-                  setState(() {
-                    _loadingChapter = false;
-                    _chapterError =
-                        '换源失败：${e.toString().replaceFirst('FormatException: ', '')}';
-                  });
-                }
-              },
-            ),
+                unawaited(_ensureChapterLoaded(updated, nextIdx, force: true));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('已切换书源至「${candidate.sourceLabel}」'),
+                  ),
+                );
+              } catch (e) {
+                if (!mounted) return;
+                setState(() {
+                  _loadingChapter = false;
+                  _chapterError =
+                      '换源失败：${e.toString().replaceFirst('FormatException: ', '')}';
+                });
+              }
+            },
           ),
         ),
       ),
@@ -720,176 +789,157 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
   void _openTocSheet(MediaArchiveItem item) {
     final entries = item.primaryEntries;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => Theme(
-        data: _paperTheme(context),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
-            ),
-            child: LiquidGlassSurface(
-              borderRadius: 28,
-              blurSigma: 24,
-              opacity: 0.84,
-              tintColor: _paper == _ReaderPaper.night
-                  ? ArchiveDesign.darkSurface
-                  : _paper.bg,
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+    final perf = widget.controller.performance;
+    unawaited(
+      showJellySheet<void>(
+        context: context,
+        reduceMotion: perf.reduceMotion,
+        blurEnabled: perf.glassBlur,
+        tintColor: _paper == _ReaderPaper.night
+            ? ArchiveDesign.darkSurface
+            : _paper.bg,
+        maxHeightFactor: 0.76,
+        builder: (sheetCtx) => Theme(
+          data: _paperTheme(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 14, 12),
+                child: Row(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 14, 12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '目录 · ${item.title}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: ArchiveDesign.serifTitle(
-                                context,
-                                size: 16,
-                                color: _paper.ink,
-                              ),
-                            ),
-                          ),
-                          if (item.remoteId != null)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: LiquidGlassPill(
-                                label: _precaching
-                                    ? '缓存 $_precachedDone/$_precachedTotal'
-                                    : '缓存后20章',
-                                selected: false,
-                                fontSize: 11.5,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                onTap: () {
-                                  if (_precaching) return;
-                                  Navigator.pop(sheetCtx);
-                                  unawaited(
-                                    _precacheUpcoming(item, _chapterIndex),
-                                  );
-                                },
-                              ),
-                            ),
-                          ArchiveCode(
-                            '${entries.length} CH',
-                            color: _paper.ink.withValues(alpha: 0.56),
-                          ),
-                        ],
+                    Expanded(
+                      child: Text(
+                        '目录 · ${item.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ArchiveDesign.serifTitle(
+                          context,
+                          size: 16,
+                          color: _paper.ink,
+                        ),
                       ),
                     ),
-                    Divider(
-                      height: 1,
-                      color: _paper.ink.withValues(alpha: 0.08),
-                    ),
-                    Flexible(
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: entries.length,
-                        separatorBuilder: (_, _) => Divider(
-                          height: 1,
-                          indent: 20,
-                          endIndent: 20,
-                          color: _paper.ink.withValues(alpha: 0.07),
+                    if (item.remoteId != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: LiquidGlassPill(
+                          label: _precaching
+                              ? '缓存 $_precachedDone/$_precachedTotal'
+                              : '缓存后20章',
+                          selected: false,
+                          fontSize: 11.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          onTap: () {
+                            if (_precaching) return;
+                            Navigator.pop(sheetCtx);
+                            unawaited(_precacheUpcoming(item, _chapterIndex));
+                          },
                         ),
-                        itemBuilder: (context, i) {
-                          final cached =
-                              (entries[i].contentText ?? '').trim().isNotEmpty;
-                          final active = i == _chapterIndex;
-                          return InkWell(
-                            onTap: () {
-                              Navigator.pop(sheetCtx);
-                              _jumpToChapter(item, i);
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 13,
+                      ),
+                    ArchiveCode(
+                      '${entries.length} CH',
+                      color: _paper.ink.withValues(alpha: 0.56),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(
+                height: 1,
+                color: _paper.ink.withValues(alpha: 0.08),
+              ),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: entries.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 1,
+                    indent: 20,
+                    endIndent: 20,
+                    color: _paper.ink.withValues(alpha: 0.07),
+                  ),
+                  itemBuilder: (context, i) {
+                    final cached =
+                        (entries[i].contentText ?? '').trim().isNotEmpty;
+                    final active = i == _chapterIndex;
+                    return JellyTapSurface(
+                      onTap: () {
+                        Navigator.pop(sheetCtx);
+                        _jumpToChapter(item, i);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 13,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 34,
+                              child: Text(
+                                (i + 1).toString().padLeft(2, '0'),
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 11.5,
+                                  fontWeight: active
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: active
+                                      ? _paper.ink
+                                      : _paper.ink.withValues(alpha: 0.42),
+                                ),
                               ),
-                              child: Row(
+                            ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  SizedBox(
-                                    width: 34,
-                                    child: Text(
-                                      (i + 1).toString().padLeft(2, '0'),
-                                      style: TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 11.5,
-                                        fontWeight: active
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: active
-                                            ? _paper.ink
-                                            : _paper.ink.withValues(
-                                                alpha: 0.42,
-                                              ),
-                                      ),
+                                  Text(
+                                    entries[i].title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: active
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: _paper.ink,
                                     ),
                                   ),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          entries[i].title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: active
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
-                                            color: _paper.ink,
-                                          ),
-                                        ),
-                                        if (entries[i].volumeTitle.isNotEmpty)
-                                          Text(
-                                            entries[i].volumeTitle,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: _paper.ink.withValues(
-                                                alpha: 0.5,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (cached)
+                                  if (entries[i].volumeTitle.isNotEmpty)
                                     Text(
-                                      '已缓存',
+                                      entries[i].volumeTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 10.5,
+                                        fontSize: 11,
                                         color: _paper.ink.withValues(
-                                          alpha: 0.45,
+                                          alpha: 0.5,
                                         ),
                                       ),
                                     ),
                                 ],
                               ),
                             ),
-                          );
-                        },
+                            if (cached)
+                              Text(
+                                '已缓存',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: _paper.ink.withValues(alpha: 0.45),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -922,187 +972,154 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     );
   }
 
-  /// Authentic Wenku8_Flutter floating rounded liquid-glass settings dialog
-  /// with 4 segmented tabs: `排版` | `操作` | `书签` | `听书`.
-  void _openTypographySheet(MediaArchiveItem item, MediaEntry entry) {
+  /// Authentic Wenku8_Flutter `showJellySheet` reader tools panel:
+  /// - Slides up from bottom with drag-to-dismiss & live transparent slider preview
+  /// - 4 segmented tabs: `排版` | `操作` | `书签` | `听书`
+  Future<void> _openTypographySheet(
+    MediaArchiveItem item,
+    MediaEntry entry,
+  ) async {
     final processor = widget.controller.textProcessor;
+    final perf = widget.controller.performance;
+    final previewing = ValueNotifier<bool>(false);
     var activeTab = 0;
 
-    showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '阅读设置',
-      barrierColor: Colors.black.withValues(alpha: 0.14),
-      transitionDuration: const Duration(milliseconds: 220),
-      transitionBuilder: (ctx, anim, _, child) {
-        final curved = CurvedAnimation(
-          parent: anim,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-            child: child,
-          ),
-        );
-      },
-      pageBuilder: (dialogCtx, _, _) => StatefulBuilder(
-        builder: (context, setModalState) => ListenableBuilder(
-          listenable: Listenable.merge([processor, widget.controller, _tts]),
-          builder: (context, _) {
-            final pTheme = _paperTheme(context);
-            final perf = widget.controller.performance;
-            final pad = MediaQuery.paddingOf(context);
-            final size = MediaQuery.sizeOf(context);
-            final isNight = _paper == _ReaderPaper.night;
-            final cardTint = isNight ? ArchiveDesign.darkSurface : _paper.bg;
-            final mutedInk = _paper.ink.withValues(alpha: 0.58);
+    try {
+      await showJellySheet<void>(
+        context: context,
+        reduceMotion: perf.reduceMotion,
+        blurEnabled: perf.glassBlur,
+        opacity: 0.80,
+        tintColor: _paper == _ReaderPaper.night
+            ? ArchiveDesign.darkSurface
+            : _paper.bg,
+        maxHeightFactor: 0.84,
+        previewing: previewing,
+        builder: (dialogCtx) => StatefulBuilder(
+          builder: (context, setModalState) => ListenableBuilder(
+            listenable: Listenable.merge([
+              processor,
+              widget.controller,
+              _tts,
+              previewing,
+            ]),
+            builder: (context, _) {
+              final pTheme = _paperTheme(context);
+              final mutedInk = _paper.ink.withValues(alpha: 0.58);
+              final isPreview = previewing.value;
 
-            return Theme(
-              data: pTheme,
-              child: Material(
-                type: MaterialType.transparency,
-                child: SafeArea(
-                  child: Center(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        pad.top > 0 ? 12 : 20,
-                        16,
-                        pad.bottom > 0 ? 12 : 20,
-                      ),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: 440,
-                          maxHeight: (size.height - pad.top - pad.bottom - 48)
-                              .clamp(300.0, 640.0),
-                        ),
-                        child: LiquidGlassSurface(
-                          borderRadius: 28,
-                          blurSigma: 26,
-                          opacity: 0.78,
-                          blurEnabled: perf.glassBlur,
-                          tintColor: cardTint,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Header: `阅读设置` + close button
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  22,
-                                  18,
-                                  14,
-                                  12,
+              return Theme(
+                data: pTheme,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Header: `阅读设置` + close button (hidden during live preview)
+                    AnimatedOpacity(
+                      duration: const Duration(milliseconds: 140),
+                      opacity: isPreview ? 0.0 : 1.0,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 8, 14, 12),
+                        child: Row(
+                          children: [
+                            Text(
+                              '阅读设置',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                                color: _paper.ink,
+                              ),
+                            ),
+                            const Spacer(),
+                            JellyTapSurface(
+                              pressedScale: 0.92,
+                              borderRadius: 16,
+                              onTap: () => Navigator.pop(dialogCtx),
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _paper.ink.withValues(alpha: 0.06),
                                 ),
-                                child: Row(
-                                  children: [
-                                    Text(
-                                      '阅读设置',
-                                      style: TextStyle(
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.3,
-                                        color: _paper.ink,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: () => Navigator.pop(dialogCtx),
-                                      child: Container(
-                                        width: 32,
-                                        height: 32,
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: _paper.ink.withValues(
-                                            alpha: 0.06,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          CupertinoIcons.xmark,
-                                          size: 15,
-                                          color: _paper.ink.withValues(
-                                            alpha: 0.72,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                child: Icon(
+                                  CupertinoIcons.xmark,
+                                  size: 15,
+                                  color: _paper.ink.withValues(alpha: 0.72),
                                 ),
                               ),
-
-                              // 4-tab Wenku8 segmented bar
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                ),
-                                child: LiquidGlassSegmentedBar(
-                                  labels: const ['排版', '操作', '书签', '听书'],
-                                  selectedIndex: activeTab,
-                                  onChanged: (i) {
-                                    setModalState(() => activeTab = i);
-                                    if (i == 3 &&
-                                        _tts.engines.isEmpty &&
-                                        !_tts.loadingVoices) {
-                                      unawaited(_tts.refreshEnginesAndVoices());
-                                    }
-                                  },
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-
-                              // Scrollable active tab body
-                              Flexible(
-                                child: SingleChildScrollView(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
-                                    2,
-                                    20,
-                                    20,
-                                  ),
-                                  child: switch (activeTab) {
-                                    0 => _buildTypographyTab(
-                                      setModalState: setModalState,
-                                      processor: processor,
-                                      mutedInk: mutedInk,
-                                    ),
-                                    1 => _buildOperationsTab(
-                                      dialogCtx: dialogCtx,
-                                      setModalState: setModalState,
-                                      item: item,
-                                      processor: processor,
-                                      mutedInk: mutedInk,
-                                    ),
-                                    2 => _buildBookmarksTab(
-                                      dialogCtx: dialogCtx,
-                                      item: item,
-                                      entry: entry,
-                                      mutedInk: mutedInk,
-                                    ),
-                                    _ => _buildTtsTab(
-                                      setModalState: setModalState,
-                                      item: item,
-                                      entry: entry,
-                                      mutedInk: mutedInk,
-                                    ),
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ),
+
+                    // 4-tab Wenku8 segmented bar
+                    AnimatedOpacity(
+                      duration: const Duration(milliseconds: 140),
+                      opacity: isPreview ? 0.0 : 1.0,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: LiquidGlassSegmentedBar(
+                          labels: const ['排版', '操作', '书签', '听书'],
+                          selectedIndex: activeTab,
+                          onChanged: (i) {
+                            setModalState(() => activeTab = i);
+                            if (i == 3 &&
+                                _tts.engines.isEmpty &&
+                                !_tts.loadingVoices) {
+                              unawaited(_tts.refreshEnginesAndVoices());
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Scrollable active tab body
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 2, 20, 20),
+                        child: switch (activeTab) {
+                          0 => _buildTypographyTab(
+                            setModalState: setModalState,
+                            processor: processor,
+                            mutedInk: mutedInk,
+                            previewing: previewing,
+                          ),
+                          1 => _buildOperationsTab(
+                            dialogCtx: dialogCtx,
+                            setModalState: setModalState,
+                            item: item,
+                            processor: processor,
+                            mutedInk: mutedInk,
+                          ),
+                          2 => _buildBookmarksTab(
+                            dialogCtx: dialogCtx,
+                            item: item,
+                            entry: entry,
+                            mutedInk: mutedInk,
+                          ),
+                          _ => _buildTtsTab(
+                            setModalState: setModalState,
+                            item: item,
+                            entry: entry,
+                            mutedInk: mutedInk,
+                          ),
+                        },
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      previewing.dispose();
+    }
   }
 
   Widget _glassSectionLabel(String text, Color mutedInk) => Padding(
@@ -1121,53 +1138,64 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     required StateSetter setModalState,
     required TextProcessingService processor,
     required Color mutedInk,
+    ValueNotifier<bool>? previewing,
   }) {
+    final isPreview = previewing?.value ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _glassSectionLabel('阅读方式', mutedInk),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final rm in _NovelReadMode.values)
-              LiquidGlassPill(
-                key: ValueKey('reader-mode-${rm.name}'),
-                label: rm.label,
-                selected: _readMode == rm,
-                onTap: () {
-                  setState(() {
-                    _readMode = rm;
-                    _currentPageIndex = 0;
-                    _lastPaginationKey = '';
-                  });
-                  setModalState(() {});
-                  unawaited(_saveReaderPrefs());
-                },
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 140),
+          opacity: isPreview ? 0.0 : 1.0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _glassSectionLabel('阅读方式', mutedInk),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final rm in _NovelReadMode.values)
+                    LiquidGlassPill(
+                      key: ValueKey('reader-mode-${rm.name}'),
+                      label: rm.label,
+                      selected: _readMode == rm,
+                      onTap: () {
+                        setState(() {
+                          _readMode = rm;
+                          _currentPageIndex = 0;
+                          _lastPaginationKey = '';
+                        });
+                        setModalState(() {});
+                        unawaited(_saveReaderPrefs());
+                      },
+                    ),
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 18),
+              const SizedBox(height: 18),
 
-        _glassSectionLabel('阅读配色', mutedInk),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final preset in _ReaderPaper.values)
-              LiquidGlassPill(
-                label: preset.label,
-                leadingDotColor: preset.bg,
-                selected: _paper == preset,
-                onTap: () {
-                  setState(() => _paper = preset);
-                  setModalState(() {});
-                  unawaited(_saveReaderPrefs());
-                },
+              _glassSectionLabel('阅读配色', mutedInk),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in _ReaderPaper.values)
+                    LiquidGlassPill(
+                      label: preset.label,
+                      leadingDotColor: preset.bg,
+                      selected: _paper == preset,
+                      onTap: () {
+                        setState(() => _paper = preset);
+                        setModalState(() {});
+                        unawaited(_saveReaderPrefs());
+                      },
+                    ),
+                ],
               ),
-          ],
+              const SizedBox(height: 18),
+            ],
+          ),
         ),
-        const SizedBox(height: 18),
 
         _glassSliderRow(
           label: '字体大小',
@@ -1176,13 +1204,17 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           min: 14,
           max: 26,
           mutedInk: mutedInk,
+          onChangeStart: (_) => previewing?.value = true,
+          onChangeEnd: (_) {
+            previewing?.value = false;
+            unawaited(_saveReaderPrefs());
+          },
           onChanged: (v) {
             setState(() {
               _fontSize = v;
               _lastPaginationKey = '';
             });
             setModalState(() {});
-            unawaited(_saveReaderPrefs());
           },
         ),
         const SizedBox(height: 10),
@@ -1193,13 +1225,17 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           min: 1.4,
           max: 2.3,
           mutedInk: mutedInk,
+          onChangeStart: (_) => previewing?.value = true,
+          onChangeEnd: (_) {
+            previewing?.value = false;
+            unawaited(_saveReaderPrefs());
+          },
           onChanged: (v) {
             setState(() {
               _lineHeight = v;
               _lastPaginationKey = '';
             });
             setModalState(() {});
-            unawaited(_saveReaderPrefs());
           },
         ),
         const SizedBox(height: 10),
@@ -1210,13 +1246,17 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           min: 12,
           max: 44,
           mutedInk: mutedInk,
+          onChangeStart: (_) => previewing?.value = true,
+          onChangeEnd: (_) {
+            previewing?.value = false;
+            unawaited(_saveReaderPrefs());
+          },
           onChanged: (v) {
             setState(() {
               _horizontalPadding = v;
               _lastPaginationKey = '';
             });
             setModalState(() {});
-            unawaited(_saveReaderPrefs());
           },
         ),
         const SizedBox(height: 10),
@@ -1227,73 +1267,89 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           min: 4,
           max: 28,
           mutedInk: mutedInk,
+          onChangeStart: (_) => previewing?.value = true,
+          onChangeEnd: (_) {
+            previewing?.value = false;
+            unawaited(_saveReaderPrefs());
+          },
           onChanged: (v) {
             setState(() {
               _paragraphGap = v;
               _lastPaginationKey = '';
             });
             setModalState(() {});
-            unawaited(_saveReaderPrefs());
           },
         ),
         const SizedBox(height: 14),
 
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '首行缩进（两格）',
-                style: TextStyle(fontSize: 13.5, color: _paper.ink),
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 140),
+          opacity: isPreview ? 0.0 : 1.0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '首行缩进（两格）',
+                      style: TextStyle(fontSize: 13.5, color: _paper.ink),
+                    ),
+                  ),
+                  LiquidGlassSwitch(
+                    value: _paragraphIndent,
+                    onChanged: (v) {
+                      setState(() {
+                        _paragraphIndent = v;
+                        _lastPaginationKey = '';
+                      });
+                      setModalState(() {});
+                      unawaited(_saveReaderPrefs());
+                    },
+                  ),
+                ],
               ),
-            ),
-            LiquidGlassSwitch(
-              value: _paragraphIndent,
-              onChanged: (v) {
-                setState(() {
-                  _paragraphIndent = v;
-                  _lastPaginationKey = '';
-                });
-                setModalState(() {});
-                unawaited(_saveReaderPrefs());
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
+              const SizedBox(height: 18),
 
-        _glassSectionLabel('简繁实时转换', mutedInk),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final m in TextScriptMode.values)
-              LiquidGlassPill(
-                label: m.label,
-                selected: processor.scriptMode == m,
-                onTap: () => unawaited(processor.setScriptMode(m)),
+              _glassSectionLabel('简繁实时转换', mutedInk),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final m in TextScriptMode.values)
+                    LiquidGlassPill(
+                      label: m.label,
+                      selected: processor.scriptMode == m,
+                      onTap: () => unawaited(processor.setScriptMode(m)),
+                    ),
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 20),
+              const SizedBox(height: 20),
 
-        Center(
-          child: LiquidGlassPill(
-            label: '恢复默认排版',
-            selected: false,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            onTap: () {
-              setState(() {
-                _fontSize = 19.0;
-                _lineHeight = 1.72;
-                _horizontalPadding = 26.0;
-                _paragraphGap = 12.0;
-                _paragraphIndent = true;
-                _paper = _ReaderPaper.milk;
-                _lastPaginationKey = '';
-              });
-              setModalState(() {});
-              unawaited(_saveReaderPrefs());
-            },
+              Center(
+                child: LiquidGlassPill(
+                  label: '恢复默认排版',
+                  selected: false,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
+                  ),
+                  onTap: () {
+                    setState(() {
+                      _fontSize = 19.0;
+                      _lineHeight = 1.72;
+                      _horizontalPadding = 26.0;
+                      _paragraphGap = 12.0;
+                      _paragraphIndent = true;
+                      _paper = _ReaderPaper.milk;
+                      _lastPaginationKey = '';
+                    });
+                    setModalState(() {});
+                    unawaited(_saveReaderPrefs());
+                  },
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -1317,7 +1373,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
             onTap: () {
               Navigator.pop(dialogCtx);
-              setState(() => _chromeVisible = false);
+              _setChromeVisible(false);
             },
           ),
         ),
@@ -1374,12 +1430,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 Navigator.pop(dialogCtx);
                 setState(() {
                   _findVisible = !_findVisible;
-                  _chromeVisible = true;
                   if (!_findVisible) {
                     _findCtrl.clear();
                     _findQuery = '';
                   }
                 });
+                _setChromeVisible(true);
               },
             ),
             if (item.remoteId != null)
@@ -1786,6 +1842,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     required double max,
     required Color mutedInk,
     required ValueChanged<double> onChanged,
+    ValueChanged<double>? onChangeStart,
+    ValueChanged<double>? onChangeEnd,
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -1812,10 +1870,15 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
         min: min,
         max: max,
         onChanged: onChanged,
+        onChangeStart: onChangeStart,
+        onChangeEnd: onChangeEnd,
       ),
     ],
   );
 
+  /// Plain `Text`/`Text.rich` (never per-paragraph `SelectableText`!) so single
+  /// taps anywhere on the page pass cleanly to `_handleReaderTap` while the
+  /// outer `SelectionArea` still provides full native long-press text selection.
   Widget _buildParagraphWidget(String block) {
     final text = (_paragraphIndent && !block.startsWith('\u3000'))
         ? '\u3000\u3000$block'
@@ -1829,7 +1892,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
     final q = _findQuery.trim();
     if (q.isEmpty || !text.toLowerCase().contains(q.toLowerCase())) {
-      return SelectableText(text, style: baseStyle);
+      return Text(text, style: baseStyle);
     }
 
     final lowerBlock = text.toLowerCase();
@@ -1859,7 +1922,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       );
       start = hit + q.length;
     }
-    return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 
   @override
@@ -1954,139 +2017,181 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
                 return Stack(
                   children: [
-                    // Primary full-bleed reading surface: Wenku8 Paged Mode OR Scroll Mode
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapUp: (details) => _handleReaderTap(
-                        details,
-                        width: viewW,
-                        item: item,
-                        safeIdx: safeIdx,
-                        pageCount: pageSlices.length,
-                      ),
-                      child: isPagedReady
-                          ? PageView.builder(
-                              key: ValueKey('reader-paged-${item.id}-$safeIdx'),
-                              controller: _pageController,
-                              itemCount: pageSlices.length,
-                              onPageChanged: (p) =>
-                                  setState(() => _currentPageIndex = p),
-                              itemBuilder: (context, pageIdx) {
-                                final slice = pageSlices[pageIdx];
-                                return Padding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    _horizontalPadding,
-                                    mediaPad.top + 32,
-                                    _horizontalPadding,
-                                    mediaPad.bottom + 36,
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (slice.showHeader) ...[
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                entry.volumeTitle.isEmpty
-                                                    ? '第 ${safeIdx + 1} 章'
-                                                    : entry.volumeTitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color: _paper.ink.withValues(
-                                                    alpha: 0.55,
+                    // Primary full-bleed reading surface: SelectionArea wraps
+                    // plain Text so single taps ANYWHERE (edges or center) pass
+                    // instantaneously to `_handleReaderTap` with zero swallowing.
+                    SelectionArea(
+                      key: _selectionAreaKey,
+                      onSelectionChanged: (content) {
+                        _hasTextSelection =
+                            (content?.plainText ?? '').trim().isNotEmpty;
+                      },
+                      child: GestureDetector(
+                        key: const ValueKey('reader-content-tap'),
+                        behavior: HitTestBehavior.translucent,
+                        onTapUp: (details) => _handleReaderTap(
+                          details,
+                          width: viewW,
+                          item: item,
+                          safeIdx: safeIdx,
+                          pageCount: pageSlices.length,
+                        ),
+                        child: isPagedReady
+                            ? PageView.builder(
+                                key: ValueKey(
+                                  'reader-paged-${item.id}-$safeIdx',
+                                ),
+                                controller: _pageController,
+                                itemCount: pageSlices.length,
+                                onPageChanged: (p) =>
+                                    setState(() => _currentPageIndex = p),
+                                itemBuilder: (context, pageIdx) {
+                                  final slice = pageSlices[pageIdx];
+                                  return Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      _horizontalPadding,
+                                      mediaPad.top + 32,
+                                      _horizontalPadding,
+                                      mediaPad.bottom + 36,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (slice.showHeader) ...[
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  entry.volumeTitle.isEmpty
+                                                      ? '第 ${safeIdx + 1} 章'
+                                                      : entry.volumeTitle,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: _paper.ink
+                                                        .withValues(
+                                                          alpha: 0.55,
+                                                        ),
                                                   ),
                                                 ),
                                               ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            ArchiveCode(
-                                              'CH.${(safeIdx + 1).toString().padLeft(3, '0')} / TEXT',
-                                              color: _paper.ink.withValues(
-                                                alpha: 0.48,
+                                              const SizedBox(width: 8),
+                                              ArchiveCode(
+                                                'CH.${(safeIdx + 1).toString().padLeft(3, '0')} / TEXT',
+                                                color: _paper.ink.withValues(
+                                                  alpha: 0.48,
+                                                ),
                                               ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          chapterTitleText,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: ArchiveDesign.serifTitle(
-                                            context,
-                                            size: _fontSize + 4,
-                                            color: _paper.ink,
+                                            ],
                                           ),
-                                        ),
-                                        const SizedBox(height: 18),
-                                      ],
-                                      for (final block in slice.blocks)
-                                        if (block.startsWith('<!--image-->') &&
-                                            block.endsWith('<!--image-->'))
-                                          Expanded(
-                                            child: Center(
-                                              child: ClipRRect(
-                                                borderRadius:
-                                                    BorderRadius.circular(6),
-                                                child: Builder(
-                                                  builder: (context) {
-                                                    final imgUrl = block
-                                                        .replaceFirst(
-                                                          '<!--image-->',
-                                                          '',
-                                                        )
-                                                        .replaceAll(
-                                                          '<!--image-->',
-                                                          '',
-                                                        )
-                                                        .trim();
-                                                    return Image.network(
-                                                      imgUrl,
-                                                      headers:
-                                                          RemoteImageHeaders
-                                                              .headersFor(
-                                                                imgUrl,
-                                                              ),
-                                                      fit: BoxFit.contain,
-                                                    );
-                                                  },
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            chapterTitleText,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: ArchiveDesign.serifTitle(
+                                              context,
+                                              size: _fontSize + 4,
+                                              color: _paper.ink,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 18),
+                                        ],
+                                        for (final block in slice.blocks)
+                                          if (block.startsWith('<!--image-->') &&
+                                              block.endsWith('<!--image-->'))
+                                            Expanded(
+                                              child: Center(
+                                                child: ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  child: Builder(
+                                                    builder: (context) {
+                                                      final imgUrl = block
+                                                          .replaceFirst(
+                                                            '<!--image-->',
+                                                            '',
+                                                          )
+                                                          .replaceAll(
+                                                            '<!--image-->',
+                                                            '',
+                                                          )
+                                                          .trim();
+                                                      return Image.network(
+                                                        imgUrl,
+                                                        headers:
+                                                            RemoteImageHeaders
+                                                                .headersFor(
+                                                                  imgUrl,
+                                                                ),
+                                                        fit: BoxFit.contain,
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                          else
+                                            Padding(
+                                              padding: EdgeInsets.only(
+                                                bottom: _paragraphGap,
+                                              ),
+                                              child: Text(
+                                                block,
+                                                style: TextStyle(
+                                                  fontFamilyFallback:
+                                                      _bodyFontFallback,
+                                                  fontSize: _fontSize,
+                                                  height: _lineHeight,
+                                                  color: _paper.ink,
                                                 ),
                                               ),
                                             ),
-                                          )
-                                        else
-                                          Padding(
-                                            padding: EdgeInsets.only(
-                                              bottom: _paragraphGap,
-                                            ),
-                                            child: Text(
-                                              block,
-                                              style: TextStyle(
-                                                fontFamilyFallback:
-                                                    _bodyFontFallback,
-                                                fontSize: _fontSize,
-                                                height: _lineHeight,
-                                                color: _paper.ink,
-                                              ),
-                                            ),
-                                          ),
-                                    ],
+                                      ],
+                                    ),
+                                  );
+                                },
+                              )
+                            : NotificationListener<ScrollNotification>(
+                                onNotification: (notification) {
+                                  if (notification.depth != 0) return false;
+                                  if (notification is ScrollStartNotification &&
+                                      notification.dragDetails != null) {
+                                    _scrollGesture = true;
+                                    _edgeDrag = 0;
+                                  } else if (notification
+                                          is OverscrollNotification &&
+                                      notification.dragDetails != null &&
+                                      _scrollGesture) {
+                                    _edgeDrag += notification.overscroll;
+                                    if (_edgeDrag.abs() > 48) {
+                                      _continueChapterFromEdge(
+                                        item,
+                                        safeIdx,
+                                        _edgeDrag > 0 ? 1 : -1,
+                                      );
+                                    }
+                                  } else if (notification
+                                      is ScrollEndNotification) {
+                                    _scrollGesture = false;
+                                    _edgeDrag = 0;
+                                  }
+                                  return false;
+                                },
+                                child: ListView(
+                                  controller: _scrollController,
+                                  physics: const ClampingScrollPhysics(
+                                    parent: AlwaysScrollableScrollPhysics(),
                                   ),
-                                );
-                              },
-                            )
-                          : ListView(
-                              controller: _scrollController,
-                              padding: EdgeInsets.fromLTRB(
-                                _horizontalPadding,
-                                mediaPad.top + (_findVisible ? 128 : 80),
-                                _horizontalPadding,
-                                mediaPad.bottom + 118,
-                              ),
+                                  padding: EdgeInsets.fromLTRB(
+                                    _horizontalPadding,
+                                    mediaPad.top + (_findVisible ? 128 : 80),
+                                    _horizontalPadding,
+                                    mediaPad.bottom + 118,
+                                  ),
                               children: [
                                 Row(
                                   children: [
@@ -2390,6 +2495,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                                 ],
                               ],
                             ),
+                          ),
+                      ),
                     ),
 
                     // Minimal Wenku8 bottom reading status strip (hidden when chrome is open)
@@ -2428,216 +2535,233 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                         ),
                       ),
 
-                    // Top feathered progressive edge blur when chrome is visible
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 200),
-                          opacity: _chromeVisible ? 1 : 0,
-                          child: ProgressiveEdgeBlur(
-                            height: topHeaderHeight,
-                            color: _paper.bg,
-                            blurEnabled: perf.glassBlur,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Bottom feathered progressive edge blur behind floating GlassDock
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 200),
-                          opacity: _chromeVisible ? 1 : 0,
-                          child: ProgressiveEdgeBlur(
-                            height: bottomDockHeight,
-                            fromBottom: true,
-                            color: _paper.bg,
-                            blurEnabled: perf.glassBlur,
-                          ),
-                        ),
+                    // Synchronized Wenku8 ReaderEdgeBlur (top & bottom feathered progressive blur)
+                    Positioned.fill(
+                      child: AnimatedBuilder(
+                        animation: _chromeController,
+                        builder: (context, _) {
+                          final strength = Curves.easeInOut.transform(
+                            _chromeController.value,
+                          );
+                          if (strength <= 0.001) return const SizedBox.shrink();
+                          return IgnorePointer(
+                            child: Stack(
+                              children: [
+                                Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  child: ProgressiveEdgeBlur(
+                                    height: topHeaderHeight,
+                                    color: _paper.bg,
+                                    blurEnabled: perf.glassBlur,
+                                    strength: strength,
+                                  ),
+                                ),
+                                Positioned(
+                                  bottom: 0,
+                                  left: 0,
+                                  right: 0,
+                                  child: ProgressiveEdgeBlur(
+                                    height: bottomDockHeight,
+                                    fromBottom: true,
+                                    color: _paper.bg,
+                                    blurEnabled: perf.glassBlur,
+                                    strength: strength,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
 
                     // Top transparent centered Wenku8_Flutter chrome (`<` | Title + READ / code | `AA`)
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      top: _chromeVisible ? 0 : -(topHeaderHeight + 24),
+                    Positioned(
+                      top: 0,
                       left: 0,
                       right: 0,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              8,
-                              mediaPad.top + 4,
-                              8,
-                              4,
-                            ),
-                            child: SizedBox(
-                              height: 48,
-                              child: Row(
-                                children: [
-                                  SizedBox(
-                                    width: 48,
-                                    child: IconButton(
-                                      tooltip: '返回',
-                                      onPressed: () => Navigator.pop(context),
-                                      icon: Icon(
-                                        CupertinoIcons.back,
+                      child: ReaderChromeLayer(
+                        key: const ValueKey('reader-chrome-header'),
+                        animation: _chromeController,
+                        slide: const Offset(0, -1),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                16,
+                                mediaPad.top + 6,
+                                16,
+                                4,
+                              ),
+                              child: ArchiveCenteredHeaderBar(
+                                leading: GlassIconButton(
+                                  icon: CupertinoIcons.back,
+                                  label: '返回',
+                                  color: _paper.ink,
+                                  tintColor: isNight
+                                      ? ArchiveDesign.darkSurface
+                                      : _paper.bg,
+                                  blurEnabled: perf.glassBlur,
+                                  onPressed: () => Navigator.pop(context),
+                                ),
+                                title: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      item.title,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.2,
                                         color: _paper.ink,
-                                        size: 20,
                                       ),
                                     ),
-                                  ),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          item.title,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: -0.2,
-                                            color: _paper.ink,
-                                          ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      'READ / ${item.archiveCode}',
+                                      textAlign: TextAlign.center,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10.5,
+                                        letterSpacing: 0.4,
+                                        color: _paper.ink.withValues(
+                                          alpha: 0.50,
                                         ),
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          'READ / ${item.archiveCode}',
-                                          textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontFamily: 'monospace',
-                                            fontSize: 10.5,
-                                            letterSpacing: 0.4,
-                                            color: _paper.ink.withValues(
-                                              alpha: 0.50,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    width: 48,
-                                    child: InkWell(
-                                      key: const ValueKey(
-                                        'reader-settings-entry',
                                       ),
-                                      borderRadius: BorderRadius.circular(20),
-                                      onTap: () =>
-                                          _openTypographySheet(item, entry),
-                                      child: Center(
-                                        child: Text(
-                                          'AA',
-                                          style: TextStyle(
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: -0.4,
-                                            color: _paper.ink,
-                                          ),
-                                        ),
+                                    ),
+                                  ],
+                                ),
+                                actions: [
+                                  GlassIconButton(
+                                    key: const ValueKey(
+                                      'reader-settings-entry',
+                                    ),
+                                    icon: null,
+                                    label: '阅读设置',
+                                    color: _paper.ink,
+                                    tintColor: isNight
+                                        ? ArchiveDesign.darkSurface
+                                        : _paper.bg,
+                                    blurEnabled: perf.glassBlur,
+                                    onPressed: () => unawaited(
+                                      _openTypographySheet(item, entry),
+                                    ),
+                                    customChild: Text(
+                                      'AA',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.4,
+                                        color: _paper.ink,
                                       ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                          if (_findVisible)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                              child: LiquidGlassSurface(
-                                borderRadius: 20,
-                                blurSigma: 20,
-                                opacity: 0.80,
-                                blurEnabled: perf.glassBlur,
-                                tintColor: isNight
-                                    ? ArchiveDesign.darkSurface
-                                    : _paper.bg,
+                            if (_findVisible)
+                              Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  14,
+                                  16,
                                   4,
-                                  6,
+                                  16,
                                   4,
                                 ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: _findCtrl,
-                                        autofocus: true,
-                                        style: TextStyle(
-                                          color: _paper.ink,
-                                          fontSize: 13.5,
-                                        ),
-                                        decoration: InputDecoration(
-                                          isDense: true,
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          filled: false,
-                                          hintText: '在当前章节中查找关键字...',
-                                          hintStyle: TextStyle(
-                                            color: _paper.ink.withValues(
-                                              alpha: 0.45,
-                                            ),
-                                            fontSize: 13,
+                                child: LiquidGlassSurface(
+                                  borderRadius: 20,
+                                  blurSigma: 20,
+                                  opacity: 0.80,
+                                  blurEnabled: perf.glassBlur,
+                                  tintColor: isNight
+                                      ? ArchiveDesign.darkSurface
+                                      : _paper.bg,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    4,
+                                    6,
+                                    4,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _findCtrl,
+                                          autofocus: true,
+                                          style: TextStyle(
+                                            color: _paper.ink,
+                                            fontSize: 13.5,
                                           ),
+                                          decoration: InputDecoration(
+                                            isDense: true,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            filled: false,
+                                            hintText: '在当前章节中查找关键字...',
+                                            hintStyle: TextStyle(
+                                              color: _paper.ink.withValues(
+                                                alpha: 0.45,
+                                              ),
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                          onChanged: (v) =>
+                                              setState(() => _findQuery = v),
                                         ),
-                                        onChanged: (v) =>
-                                            setState(() => _findQuery = v),
                                       ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    ArchiveCode(
-                                      '$findHitCount 处',
-                                      color: _paper.ink.withValues(alpha: 0.65),
-                                    ),
-                                    IconButton(
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => setState(() {
-                                        _findVisible = false;
-                                        _findCtrl.clear();
-                                        _findQuery = '';
-                                      }),
-                                      icon: Icon(
-                                        CupertinoIcons.xmark,
-                                        size: 15,
-                                        color: _paper.ink,
+                                      const SizedBox(width: 6),
+                                      ArchiveCode(
+                                        '$findHitCount 处',
+                                        color: _paper.ink.withValues(
+                                          alpha: 0.65,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => setState(() {
+                                          _findVisible = false;
+                                          _findCtrl.clear();
+                                          _findQuery = '';
+                                        }),
+                                        icon: Icon(
+                                          CupertinoIcons.xmark,
+                                          size: 15,
+                                          color: _paper.ink,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
 
                     // Optional TTS Listen floating glass bar
                     if (_tts.isActive)
-                      Positioned(
-                        left: 16,
-                        right: 16,
-                        bottom: _chromeVisible
-                            ? (mediaPad.bottom + 84)
-                            : (mediaPad.bottom + 24),
+                      AnimatedBuilder(
+                        animation: _chromeController,
+                        builder: (context, child) => Positioned(
+                          left: 16,
+                          right: 16,
+                          bottom:
+                              mediaPad.bottom +
+                              20 +
+                              66 *
+                                  Curves.easeOutCubic.transform(
+                                    _chromeController.value,
+                                  ),
+                          child: child!,
+                        ),
                         child: LiquidGlassSurface(
                           borderRadius: 22,
                           blurSigma: 22,
@@ -2710,48 +2834,61 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                       ),
 
                     // Signature Wenku8_Flutter floating milky-glass GlassDock!
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      bottom: _chromeVisible
-                          ? (mediaPad.bottom + 14)
-                          : -(mediaPad.bottom + 96),
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: GlassDock(
-                          key: const ValueKey('reader-liquid-dock'),
-                          selectedIndex: 1,
-                          reduceMotion: perf.reduceMotion,
-                          glassBlur: perf.glassBlur,
-                          glassOpacity: perf.glassOpacity,
-                          items: [
-                            const GlassDockItem(
-                              CupertinoIcons.arrow_left,
-                              '上一章',
-                            ),
-                            GlassDockItem(
-                              CupertinoIcons.book,
-                              entries.isEmpty
-                                  ? '目录'
-                                  : '${safeIdx + 1} / ${entries.length}',
-                            ),
-                            const GlassDockItem(
-                              CupertinoIcons.arrow_right,
-                              '下一章',
-                            ),
-                          ],
-                          onSelected: (idx) {
-                            if (idx == 0) {
-                              if (safeIdx > 0) _jumpToChapter(item, safeIdx - 1);
-                            } else if (idx == 1) {
-                              _openTocSheet(item);
-                            } else {
-                              if (safeIdx + 1 < entries.length) {
-                                _jumpToChapter(item, safeIdx + 1);
+                    Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: mediaPad.bottom + 12),
+                        child: ReaderChromeLayer(
+                          key: const ValueKey('reader-chrome-dock'),
+                          animation: _chromeController,
+                          slide: const Offset(0, 1),
+                          paintPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: GlassDock(
+                            key: const ValueKey('reader-liquid-dock'),
+                            selectedIndex: 1,
+                            reduceMotion: perf.reduceMotion,
+                            glassBlur: perf.glassBlur,
+                            glassOpacity: perf.glassOpacity,
+                            tintColor: isNight
+                                ? ArchiveDesign.darkSurface
+                                : _paper.bg,
+                            items: [
+                              GlassDockItem(
+                                CupertinoIcons.arrow_left,
+                                '上一章',
+                                enabled: safeIdx > 0,
+                              ),
+                              GlassDockItem(
+                                CupertinoIcons.book,
+                                entries.isEmpty
+                                    ? '目录'
+                                    : '${safeIdx + 1} / ${entries.length}',
+                                enabled: entries.isNotEmpty,
+                                selectableOnDrag: false,
+                              ),
+                              GlassDockItem(
+                                CupertinoIcons.arrow_right,
+                                '下一章',
+                                enabled: safeIdx + 1 < entries.length,
+                              ),
+                            ],
+                            onSelected: (idx) {
+                              if (idx == 0) {
+                                if (safeIdx > 0) {
+                                  _jumpToChapter(item, safeIdx - 1);
+                                }
+                              } else if (idx == 1) {
+                                _openTocSheet(item);
+                              } else {
+                                if (safeIdx + 1 < entries.length) {
+                                  _jumpToChapter(item, safeIdx + 1);
+                                }
                               }
-                            }
-                          },
+                            },
+                          ),
                         ),
                       ),
                     ),

@@ -796,7 +796,7 @@ class _MediaDetailPageState extends State<MediaDetailPage>
                             final expanded = _expandedVolumes.contains(
                               row.volumeKey!,
                             );
-                            return InkWell(
+                            return JellyTapSurface(
                               onTap: () => setState(() {
                                 if (!_expandedVolumes.add(row.volumeKey!)) {
                                   _expandedVolumes.remove(row.volumeKey!);
@@ -844,7 +844,7 @@ class _MediaDetailPageState extends State<MediaDetailPage>
                           final ep = row.entry!;
                           final isResume =
                               item.progress > 0 && i == item.lastEntryIndex;
-                          return InkWell(
+                          return JellyTapSurface(
                             onTap: () => _openEntry(item, safeLineIdx, i),
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -937,18 +937,15 @@ class _MediaDetailPageState extends State<MediaDetailPage>
                   bottom: false,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
+                      horizontal: 16,
+                      vertical: 5,
                     ),
                     child: ArchiveCenteredHeaderBar(
-                      leading: IconButton(
-                        tooltip: '返回',
+                      leading: GlassIconButton(
+                        icon: CupertinoIcons.back,
+                        label: '返回',
+                        blurEnabled: perf.glassBlur,
                         onPressed: () => Navigator.pop(context),
-                        icon: Icon(
-                          CupertinoIcons.back,
-                          size: 21,
-                          color: scheme.onSurface,
-                        ),
                       ),
                       title: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -969,27 +966,23 @@ class _MediaDetailPageState extends State<MediaDetailPage>
                         ],
                       ),
                       actions: [
-                        if (canSwitchSources)
-                          IconButton(
-                            tooltip: '换源',
+                        if (canSwitchSources) ...[
+                          GlassIconButton(
+                            icon: CupertinoIcons.arrow_2_circlepath,
+                            label: '换源',
+                            blurEnabled: perf.glassBlur,
                             onPressed: () => _openSwitchSourceSheet(item),
-                            icon: Icon(
-                              CupertinoIcons.arrow_2_circlepath,
-                              size: 19,
-                              color: scheme.onSurface,
-                            ),
                           ),
-                        IconButton(
-                          tooltip: item.inShelf ? '移出收藏' : '加入书架/碟架',
+                          const SizedBox(width: 6),
+                        ],
+                        GlassIconButton(
+                          icon: item.inShelf
+                              ? CupertinoIcons.bookmark_fill
+                              : CupertinoIcons.bookmark,
+                          label: item.inShelf ? '移出收藏' : '加入书架/碟架',
+                          blurEnabled: perf.glassBlur,
                           onPressed: () =>
                               widget.controller.toggleInShelf(item.id),
-                          icon: Icon(
-                            item.inShelf
-                                ? CupertinoIcons.bookmark_fill
-                                : CupertinoIcons.bookmark,
-                            size: 19,
-                            color: scheme.onSurface,
-                          ),
                         ),
                       ],
                     ),

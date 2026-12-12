@@ -977,7 +977,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           ),
           const SizedBox(height: 6),
           for (final item in items)
-            InkWell(
+            JellyTapSurface(
+              pressedScale: 0.985,
               onTap: () => _openItem(
                 context,
                 item,

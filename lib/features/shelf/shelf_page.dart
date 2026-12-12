@@ -176,9 +176,16 @@ class ShelfPage extends StatelessWidget {
           const SizedBox(height: 6),
 
           for (var i = 0; i < items.length; i++) ...[
-            InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => _openItem(context, items[i]),
+            JellyTapSurface(
+              pressedScale: 0.985,
+              borderRadius: 10,
+              onTap: () => _openItem(
+                context,
+                items[i],
+                heroTag: mode.usesOpticalDisc
+                    ? null
+                    : 'shelf-row-${items[i].id}',
+              ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Row(
@@ -195,10 +202,16 @@ class ShelfPage extends StatelessWidget {
                         ),
                       )
                     else
-                      SizedBox(
-                        width: 50,
-                        height: 70,
-                        child: ArchiveCoverArt(item: items[i], compact: true),
+                      Hero(
+                        tag: 'shelf-row-${items[i].id}',
+                        child: SizedBox(
+                          width: 50,
+                          height: 70,
+                          child: ArchiveCoverArt(
+                            item: items[i],
+                            compact: true,
+                          ),
+                        ),
                       ),
                     const SizedBox(width: 14),
                     Expanded(

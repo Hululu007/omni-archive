@@ -9,6 +9,7 @@ import '../../core/sources/media_runtime_client.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/archive_design.dart';
 import '../../widgets/archive_cover_art.dart';
+import '../../widgets/liquid_glass_ui.dart';
 import '../detail/media_detail_page.dart';
 import '../player/media_player_page.dart';
 
@@ -558,7 +559,11 @@ class _SearchPageState extends State<SearchPage> {
                           );
                     unawaited(
                       Navigator.of(context).push(
-                        MaterialPageRoute<void>(builder: (_) => page),
+                        buildWenkuPageRoute<void>(
+                          page,
+                          reduceMotion:
+                              widget.controller.performance.reduceMotion,
+                        ),
                       ),
                     );
                   },

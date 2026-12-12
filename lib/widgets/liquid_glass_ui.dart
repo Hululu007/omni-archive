@@ -1,9 +1,83 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/theme/archive_design.dart';
+import '../core/theme/archive_motion.dart';
+
+/// Tactile Wenku8_Flutter press-scale feedback surface (`JellyTapSurface`).
+/// Eliminates rigid Material ink splash in favor of a subtle 120ms contact
+/// dip and 420ms springy `ArchiveMotion.settle` release (cancels cleanly on scroll).
+class JellyTapSurface extends StatefulWidget {
+  const JellyTapSurface({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.pressedScale = 0.98,
+    this.borderRadius = 0,
+    this.haptic = true,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final double pressedScale;
+  final double borderRadius;
+  final bool haptic;
+
+  @override
+  State<JellyTapSurface> createState() => _JellyTapSurfaceState();
+}
+
+class _JellyTapSurfaceState extends State<JellyTapSurface> {
+  bool _pressed = false;
+  bool _cancelledPress = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedScale(
+      scale: _pressed && !reduceMotion ? widget.pressedScale : 1.0,
+      duration: reduceMotion || _cancelledPress
+          ? Duration.zero
+          : _pressed
+          ? ArchiveMotion.contact
+          : ArchiveMotion.enter,
+      curve: ArchiveMotion.settle,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: widget.borderRadius > 0
+              ? BorderRadius.circular(widget.borderRadius)
+              : null,
+          splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          onTapCancel: widget.onTap == null
+              ? null
+              : () => _cancelledPress = true,
+          onHighlightChanged: widget.onTap == null
+              ? null
+              : (pressed) => setState(() {
+                  _pressed = pressed;
+                  if (pressed) _cancelledPress = false;
+                }),
+          onTap: widget.onTap == null
+              ? null
+              : () {
+                  if (widget.haptic) HapticFeedback.selectionClick();
+                  widget.onTap!();
+                },
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
 
 /// Authentic Wenku8_Flutter liquid-glass & progressive edge blur UI kit.
 ///
@@ -21,6 +95,7 @@ class LiquidGlassSurface extends StatelessWidget {
     this.blurEnabled = true,
     this.shadow = true,
     this.tintColor,
+    this.transparent = false,
   });
 
   final Widget child;
@@ -31,15 +106,26 @@ class LiquidGlassSurface extends StatelessWidget {
   final bool blurEnabled;
   final bool shadow;
   final Color? tintColor;
+  final bool transparent;
 
   @override
   Widget build(BuildContext context) {
+    if (transparent) {
+      return Padding(padding: padding, child: child);
+    }
     final dark = Theme.of(context).brightness == Brightness.dark;
     final baseTint =
-        tintColor ??
-        (dark ? ArchiveDesign.darkSurface : ArchiveDesign.milk);
-    final fillTop = baseTint.withValues(alpha: dark ? (opacity * 0.92).clamp(0.0, 0.94) : (opacity + 0.12).clamp(0.0, 0.92));
-    final fillBottom = baseTint.withValues(alpha: dark ? (opacity * 0.80).clamp(0.0, 0.90) : opacity.clamp(0.0, 0.86));
+        tintColor ?? (dark ? ArchiveDesign.darkSurface : ArchiveDesign.milk);
+    final fillTop = baseTint.withValues(
+      alpha: dark
+          ? (opacity * 0.92).clamp(0.0, 0.94)
+          : (opacity + 0.12).clamp(0.0, 0.92),
+    );
+    final fillBottom = baseTint.withValues(
+      alpha: dark
+          ? (opacity * 0.80).clamp(0.0, 0.90)
+          : opacity.clamp(0.0, 0.86),
+    );
     final rimColor = dark
         ? Colors.white.withValues(alpha: 0.12)
         : Colors.white.withValues(alpha: 0.92);
@@ -88,8 +174,68 @@ class LiquidGlassSurface extends StatelessWidget {
   }
 }
 
+/// Wenku8_Flutter circular 46x46 frosted glass icon button with 0.97 jelly press.
+class GlassIconButton extends StatelessWidget {
+  const GlassIconButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.color,
+    this.tintColor,
+    this.blurEnabled = true,
+    this.customChild,
+  });
+
+  final IconData? icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final Color? color;
+  final Color? tintColor;
+  final bool blurEnabled;
+  final Widget? customChild;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg =
+        color ?? (onPressed == null ? Theme.of(context).disabledColor : scheme.onSurface);
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: label,
+      child: Tooltip(
+        message: label,
+        triggerMode: TooltipTriggerMode.manual,
+        excludeFromSemantics: true,
+        child: JellyTapSurface(
+          pressedScale: 0.94,
+          borderRadius: 23,
+          onTap: onPressed,
+          child: LiquidGlassSurface(
+            borderRadius: 23,
+            blurSigma: 18,
+            opacity: 0.72,
+            blurEnabled: blurEnabled,
+            tintColor: tintColor,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(
+                child:
+                    customChild ??
+                    Icon(icon ?? CupertinoIcons.circle, size: 20, color: fg),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Floating liquid-glass capsule action button (1:1 Wenku8 DetailPage's
-/// `GlassPillButton`: 196×54 milky-glass capsule with optional loading shimmer).
+/// `GlassPillButton`: 196×54 milky-glass capsule with tactile jelly press).
 class LiquidGlassCapsuleButton extends StatelessWidget {
   const LiquidGlassCapsuleButton({
     super.key,
@@ -115,42 +261,38 @@ class LiquidGlassCapsuleButton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Opacity(
       opacity: enabled ? 1.0 : 0.45,
-      child: LiquidGlassSurface(
+      child: JellyTapSurface(
+        pressedScale: 0.965,
         borderRadius: 27,
-        opacity: 0.74,
-        blurSigma: 22,
-        blurEnabled: blurEnabled,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(27),
-            onTap: activeAction == null
-                ? null
-                : () {
-                    HapticFeedback.selectionClick();
-                    activeAction();
-                  },
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minWidth: minWidth, minHeight: 54),
-              child: Padding(
-                padding: padding,
-                child: Center(
-                  widthFactor: 1,
-                  child: loading
-                      ? const WenkuShimmerBar(width: 120, height: 14, radius: 7)
-                      : DefaultTextStyle(
-                          style: TextStyle(
-                            color: scheme.onSurface,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: -0.1,
-                          ),
-                          child: IconTheme(
-                            data: IconThemeData(color: scheme.onSurface, size: 17),
-                            child: child,
-                          ),
+        onTap: activeAction,
+        child: LiquidGlassSurface(
+          borderRadius: 27,
+          opacity: 0.74,
+          blurSigma: 22,
+          blurEnabled: blurEnabled,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: minWidth, minHeight: 54),
+            child: Padding(
+              padding: padding,
+              child: Center(
+                widthFactor: 1,
+                child: loading
+                    ? const WenkuShimmerBar(width: 120, height: 14, radius: 7)
+                    : DefaultTextStyle(
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.1,
                         ),
-                ),
+                        child: IconTheme(
+                          data: IconThemeData(
+                            color: scheme.onSurface,
+                            size: 17,
+                          ),
+                          child: child,
+                        ),
+                      ),
               ),
             ),
           ),
@@ -170,15 +312,19 @@ class ProgressiveEdgeBlur extends StatelessWidget {
     this.fromBottom = false,
     this.color,
     this.blurEnabled = true,
+    this.strength = 1.0,
   });
 
   final double height;
   final bool fromBottom;
   final Color? color;
   final bool blurEnabled;
+  final double strength;
 
   @override
   Widget build(BuildContext context) {
+    final s = strength.clamp(0.0, 1.0);
+    if (s <= 0.001) return const SizedBox.shrink();
     final bg = color ?? Theme.of(context).scaffoldBackgroundColor;
     final begin = fromBottom ? Alignment.bottomCenter : Alignment.topCenter;
     final end = fromBottom ? Alignment.topCenter : Alignment.bottomCenter;
@@ -205,7 +351,10 @@ class ProgressiveEdgeBlur extends StatelessWidget {
                   ).createShader(rect),
                   blendMode: BlendMode.dstIn,
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                    filter: ImageFilter.blur(
+                      sigmaX: 12 * s,
+                      sigmaY: 12 * s,
+                    ),
                     child: const ColoredBox(color: Colors.transparent),
                   ),
                 ),
@@ -217,9 +366,9 @@ class ProgressiveEdgeBlur extends StatelessWidget {
                   end: end,
                   stops: const [0.0, 0.45, 0.78, 1.0],
                   colors: [
-                    bg.withValues(alpha: 0.92),
-                    bg.withValues(alpha: 0.72),
-                    bg.withValues(alpha: 0.25),
+                    bg.withValues(alpha: 0.92 * s),
+                    bg.withValues(alpha: 0.72 * s),
+                    bg.withValues(alpha: 0.25 * s),
                     bg.withValues(alpha: 0.0),
                   ],
                 ),
@@ -232,9 +381,49 @@ class ProgressiveEdgeBlur extends StatelessWidget {
   }
 }
 
-/// Borderless soft Wenku8 pill button (matches `阅读方式` / `阅读配色` / tags
-/// in Wenku8_Flutter: subtle recessed tint when idle, luminous floating white
-/// capsule when selected — zero heavy outlines or checkmarks).
+/// Wenku8_Flutter `ReaderChromeLayer`: slides reader top/bottom controls cleanly
+/// in and out using `FractionalTranslation` + `Offstage` + `IgnorePointer` —
+/// zero opacity saveLayer flicker over live `BackdropFilter` glass.
+class ReaderChromeLayer extends StatelessWidget {
+  const ReaderChromeLayer({
+    super.key,
+    required this.animation,
+    required this.child,
+    this.slide = Offset.zero,
+    this.paintPadding = EdgeInsets.zero,
+  });
+
+  final Animation<double> animation;
+  final Widget child;
+  final Offset slide;
+  final EdgeInsets paintPadding;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: animation,
+    child: child,
+    builder: (context, child) {
+      final v = animation.value;
+      return Offstage(
+        offstage: v <= 0.001,
+        child: IgnorePointer(
+          ignoring: v < 0.95,
+          child: ExcludeSemantics(
+            excluding: v < 0.95,
+            child: ClipRect(
+              child: FractionalTranslation(
+                translation: slide * (1 - Curves.easeOutCubic.transform(v)),
+                child: Padding(padding: paintPadding, child: child),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Borderless soft Wenku8 pill button with silky jelly press scale.
 class LiquidGlassPill extends StatelessWidget {
   const LiquidGlassPill({
     super.key,
@@ -258,18 +447,18 @@ class LiquidGlassPill extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final bg = selected
-        ? (dark ? ArchiveDesign.darkRaisedHigh : Colors.white.withValues(alpha: 0.92))
+        ? (dark
+              ? ArchiveDesign.darkRaisedHigh
+              : Colors.white.withValues(alpha: 0.92))
         : scheme.onSurface.withValues(alpha: dark ? 0.07 : 0.045);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
+    return JellyTapSurface(
+      pressedScale: 0.96,
+      borderRadius: 18,
+      onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 220),
+        curve: ArchiveMotion.ease,
         padding: padding,
         decoration: BoxDecoration(
           color: bg,
@@ -345,66 +534,82 @@ class LiquidGlassSegmentedBar extends StatelessWidget {
         color: scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.045),
         borderRadius: BorderRadius.circular(22),
       ),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (i != selectedIndex) {
-                    HapticFeedback.selectionClick();
-                    onChanged(i);
-                  }
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.center,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final slotW = constraints.maxWidth / labels.length;
+          return Stack(
+            children: [
+              // Sliding luminous glass indicator pill (Wenku8 silky glide)
+              AnimatedPositioned(
+                duration: ArchiveMotion.switchMode,
+                curve: ArchiveMotion.settle,
+                left: slotW * selectedIndex.clamp(0, labels.length - 1),
+                top: 0,
+                bottom: 0,
+                width: slotW,
+                child: Container(
                   decoration: BoxDecoration(
-                    color: i == selectedIndex
-                        ? (dark
-                              ? ArchiveDesign.darkRaisedHigh
-                              : Colors.white.withValues(alpha: 0.94))
-                        : Colors.transparent,
+                    color: dark
+                        ? ArchiveDesign.darkRaisedHigh
+                        : Colors.white.withValues(alpha: 0.94),
                     borderRadius: BorderRadius.circular(18),
-                    boxShadow: i == selectedIndex
-                        ? [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: dark ? 0.25 : 0.06,
-                              ),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Text(
-                    labels[i],
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: i == selectedIndex
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: i == selectedIndex
-                          ? scheme.onSurface
-                          : scheme.onSurface.withValues(alpha: 0.62),
-                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: dark ? 0.25 : 0.06,
+                        ),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ),
-        ],
+              Row(
+                children: [
+                  for (var i = 0; i < labels.length; i++)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          if (i != selectedIndex) {
+                            HapticFeedback.selectionClick();
+                            onChanged(i);
+                          }
+                        },
+                        child: Center(
+                          child: AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 200),
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: i == selectedIndex
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: i == selectedIndex
+                                  ? scheme.onSurface
+                                  : scheme.onSurface.withValues(alpha: 0.62),
+                            ),
+                            child: Text(
+                              labels[i],
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-/// Rounded Wenku8 liquid-glass slider with thick soft track and large luminous
-/// white thumb (matches `字体大小` / `行距` / `页边距` sliders in Wenku8_Flutter).
+/// Rounded Wenku8 liquid-glass slider with thick soft track, large luminous
+/// white thumb, and optional live preview start/end hooks.
 class LiquidGlassSlider extends StatelessWidget {
   const LiquidGlassSlider({
     super.key,
@@ -412,12 +617,16 @@ class LiquidGlassSlider extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
+    this.onChangeStart,
+    this.onChangeEnd,
   });
 
   final double value;
   final double min;
   final double max;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeStart;
+  final ValueChanged<double>? onChangeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -426,7 +635,9 @@ class LiquidGlassSlider extends StatelessWidget {
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         trackHeight: 7,
-        activeTrackColor: scheme.onSurface.withValues(alpha: dark ? 0.36 : 0.32),
+        activeTrackColor: scheme.onSurface.withValues(
+          alpha: dark ? 0.36 : 0.32,
+        ),
         inactiveTrackColor: scheme.onSurface.withValues(
           alpha: dark ? 0.12 : 0.08,
         ),
@@ -445,12 +656,14 @@ class LiquidGlassSlider extends StatelessWidget {
         min: min,
         max: max,
         onChanged: onChanged,
+        onChangeStart: onChangeStart,
+        onChangeEnd: onChangeEnd,
       ),
     );
   }
 }
 
-/// Soft Wenku8 pill switch with luminous white oval thumb (no heavy Material ring).
+/// Soft Wenku8 pill switch with springy settle glide and luminous white thumb.
 class LiquidGlassSwitch extends StatelessWidget {
   const LiquidGlassSwitch({
     super.key,
@@ -476,8 +689,8 @@ class LiquidGlassSwitch extends StatelessWidget {
         onChanged(!value);
       },
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 240),
+        curve: ArchiveMotion.ease,
         width: 50,
         height: 28,
         padding: const EdgeInsets.all(3),
@@ -486,8 +699,8 @@ class LiquidGlassSwitch extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
         ),
         child: AnimatedAlign(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
+          duration: const Duration(milliseconds: 260),
+          curve: ArchiveMotion.settle,
           alignment: value ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
             width: 24,
@@ -677,26 +890,296 @@ class WenkuDetailSkeleton extends StatelessWidget {
   }
 }
 
-/// Smooth Wenku8 editorial route transition that pairs naturally with Hero cover flights.
-Route<T> buildWenkuPageRoute<T>(Widget page) => PageRouteBuilder<T>(
-  transitionDuration: const Duration(milliseconds: 280),
-  reverseTransitionDuration: const Duration(milliseconds: 240),
-  pageBuilder: (_, _, _) => page,
-  transitionsBuilder: (_, animation, _, child) {
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+/// Wenku8_Flutter `showJellySheet`: floating liquid-glass sheet hovering 10dp
+/// above the safe bottom edge, animated via `ArchivePlaneTransition(kind: sheet)`,
+/// drag-to-dismiss with springy restore, and optional live `previewing` mode
+/// (turns glass transparent while dragging typography sliders!).
+Future<T?> showJellySheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool reduceMotion = false,
+  bool blurEnabled = true,
+  Color? tintColor,
+  double opacity = 0.84,
+  double? maxHeightFactor = 0.84,
+  ValueListenable<bool>? previewing,
+}) {
+  final navigator = Navigator.of(context);
+  return navigator.push<T>(
+    _JellySheetRoute<T>(
+      builder: builder,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+      reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
+      blurEnabled: blurEnabled,
+      tintColor: tintColor,
+      opacity: opacity,
+      maxHeightFactor: maxHeightFactor,
+      previewing: previewing,
+    ),
+  );
+}
+
+class _JellySheetRoute<T> extends PopupRoute<T> {
+  _JellySheetRoute({
+    required this.builder,
+    required this.themes,
+    required this.reduceMotion,
+    required this.blurEnabled,
+    required this.opacity,
+    this.tintColor,
+    this.maxHeightFactor,
+    this.previewing,
+  });
+
+  final WidgetBuilder builder;
+  final CapturedThemes themes;
+  final bool reduceMotion;
+  final bool blurEnabled;
+  final double opacity;
+  final Color? tintColor;
+  final double? maxHeightFactor;
+  final ValueListenable<bool>? previewing;
+
+  @override
+  void install() {
+    super.install();
+    previewing?.addListener(changedInternalState);
+  }
+
+  @override
+  void dispose() {
+    previewing?.removeListener(changedInternalState);
+    super.dispose();
+  }
+
+  @override
+  Duration get transitionDuration =>
+      reduceMotion ? Duration.zero : ArchiveMotion.enter;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reduceMotion ? Duration.zero : ArchiveMotion.exit;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  Color get barrierColor => (previewing?.value ?? false)
+      ? Colors.transparent
+      : Colors.black.withValues(alpha: 0.16);
+
+  @override
+  String get barrierLabel => '关闭弹层';
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final sheet = _DraggableJellySheet(
+      reduceMotion: reduceMotion,
+      blurEnabled: blurEnabled,
+      tintColor: tintColor,
+      opacity: opacity,
+      previewing: previewing,
+      child: Builder(builder: builder),
     );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0.04, 0),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
+    final animatedSheet = reduceMotion
+        ? sheet
+        : ArchivePlaneTransition(
+            animation: animation,
+            kind: ArchivePlaneKind.sheet,
+            child: sheet,
+          );
+    return themes.wrap(
+      Material(
+        type: MaterialType.transparency,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final media = MediaQuery.of(context);
+            final safeLeft = math.max(media.padding.left, media.viewInsets.left);
+            final safeRight = math.max(
+              media.padding.right,
+              media.viewInsets.right,
+            );
+            final safeTop = math.max(media.padding.top, media.viewInsets.top);
+            final safeBottom = math.max(
+              media.padding.bottom,
+              media.viewInsets.bottom,
+            );
+            final availW = math.max(0.0, constraints.maxWidth - safeLeft - safeRight);
+            final availH = math.max(
+              0.0,
+              constraints.maxHeight - safeTop - safeBottom - 22,
+            );
+            final width = math.min(440.0, math.max(0.0, availW - 24));
+            final maxH = maxHeightFactor == null
+                ? availH
+                : math.min(760.0, availH * maxHeightFactor!);
+            return Stack(
+              children: [
+                Positioned(
+                  left: safeLeft + (availW - width) / 2,
+                  bottom: safeBottom + 10,
+                  width: width,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxH),
+                    child: animatedSheet,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
-  },
+  }
+}
+
+class _DraggableJellySheet extends StatefulWidget {
+  const _DraggableJellySheet({
+    required this.child,
+    required this.reduceMotion,
+    required this.blurEnabled,
+    required this.opacity,
+    this.tintColor,
+    this.previewing,
+  });
+
+  final Widget child;
+  final bool reduceMotion;
+  final bool blurEnabled;
+  final double opacity;
+  final Color? tintColor;
+  final ValueListenable<bool>? previewing;
+
+  @override
+  State<_DraggableJellySheet> createState() => _DraggableJellySheetState();
+}
+
+class _DraggableJellySheetState extends State<_DraggableJellySheet>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _drag = AnimationController.unbounded(
+    vsync: this,
+  );
+  final _surfaceKey = GlobalKey();
+  bool _cancelled = false;
+
+  @override
+  void dispose() {
+    _drag.dispose();
+    super.dispose();
+  }
+
+  void _restore() {
+    if (widget.reduceMotion || MediaQuery.disableAnimationsOf(context)) {
+      _drag.value = 0;
+    } else {
+      _drag.animateTo(
+        0,
+        duration: ArchiveMotion.enter,
+        curve: ArchiveMotion.ease,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewListenable =
+        widget.previewing ?? const AlwaysStoppedAnimation<bool>(false);
+    return Listener(
+      onPointerDown: (_) => _cancelled = false,
+      onPointerCancel: (_) => _cancelled = true,
+      child: GestureDetector(
+        onVerticalDragStart: (_) => _drag.stop(),
+        onVerticalDragUpdate: (details) =>
+            _drag.value = math.max(0.0, _drag.value + details.delta.dy),
+        onVerticalDragEnd: (details) {
+          if (_cancelled) {
+            _restore();
+            return;
+          }
+          final box =
+              _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+          final threshold = (box?.size.height ?? 320) * 0.24;
+          if ((details.primaryVelocity ?? 0) > 550 || _drag.value > threshold) {
+            Navigator.of(context).pop();
+          } else {
+            _restore();
+          }
+        },
+        onVerticalDragCancel: _restore,
+        child: AnimatedBuilder(
+          animation: _drag,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: previewListenable,
+            builder: (context, previewing, child) => LiquidGlassSurface(
+              key: _surfaceKey,
+              borderRadius: 28,
+              blurSigma: 24,
+              opacity: widget.opacity,
+              blurEnabled: widget.blurEnabled,
+              tintColor: widget.tintColor,
+              transparent: previewing,
+              child: child!,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 11),
+                ValueListenableBuilder<bool>(
+                  valueListenable: previewListenable,
+                  builder: (context, previewing, child) =>
+                      Opacity(opacity: previewing ? 0 : 1, child: child),
+                  child: Container(
+                    width: 34,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Flexible(child: widget.child),
+              ],
+            ),
+          ),
+          builder: (context, child) => Transform.translate(
+            offset: Offset(0, _drag.value),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Native silky Cupertino parallax route with swipe-back gesture support and
+/// Wenku8_Flutter `NovelMotion.enter` (420ms) / `exit` (320ms) timing.
+Route<T> buildWenkuPageRoute<T>(
+  Widget page, {
+  bool reduceMotion = false,
+}) => _WenkuCupertinoRoute<T>(
+  page: page,
+  reduceMotion: reduceMotion,
 );
+
+class _WenkuCupertinoRoute<T> extends CupertinoPageRoute<T> {
+  _WenkuCupertinoRoute({
+    required Widget page,
+    required this.reduceMotion,
+  }) : super(builder: (_) => RepaintBoundary(child: page));
+
+  final bool reduceMotion;
+
+  @override
+  Duration get transitionDuration =>
+      reduceMotion ? Duration.zero : ArchiveMotion.enter;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reduceMotion ? Duration.zero : ArchiveMotion.exit;
+}

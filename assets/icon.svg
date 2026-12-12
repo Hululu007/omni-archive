@@ -1,28 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="paper" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F6F5F0"/>
-      <stop offset="100%" stop-color="#EAECE6"/>
+    <linearGradient id="mistBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E9EEE7"/>
+      <stop offset="55%" stop-color="#DDE6DF"/>
+      <stop offset="100%" stop-color="#D1DBD3"/>
     </linearGradient>
-    <linearGradient id="disc" x1="15%" y1="10%" x2="85%" y2="90%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
-      <stop offset="45%" stop-color="#D7E0DA" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#BAC5BD" stop-opacity="0.86"/>
+    <linearGradient id="moonGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FFB85C"/>
+      <stop offset="65%" stop-color="#FF8C4B"/>
+      <stop offset="100%" stop-color="#FF6D4A"/>
     </linearGradient>
-    <linearGradient id="book" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#2B2D30"/>
-      <stop offset="100%" stop-color="#191A1C"/>
+    <linearGradient id="beamGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFC266" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#F7C26B" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#FBE2A8" stop-opacity="0.22"/>
     </linearGradient>
+    <clipPath id="archClip">
+      <path d="M 256 756 L 256 426 A 256 256 0 0 1 768 426 L 768 756 Z"/>
+    </clipPath>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#paper)"/>
-  <!-- Translucent liquid-glass optical disc peeking from behind the book -->
-  <circle cx="72" cy="66" r="29" fill="url(#disc)" stroke="#FFFFFF" stroke-width="1.6"/>
-  <circle cx="72" cy="66" r="9.5" fill="none" stroke="#9AA39C" stroke-opacity="0.55" stroke-width="1.4"/>
-  <circle cx="72" cy="66" r="5" fill="#F2F3EE" stroke="#FFFFFF" stroke-width="1"/>
-  <!-- Minimalist archival hardcover book -->
-  <path d="M31 28 L66 34 L66 101 L31 94 Z" fill="url(#book)"/>
-  <path d="M31 28 L35 26 L70 32 L66 34 Z" fill="#232528"/>
-  <path d="M66 34 L70 32 L70 98 L66 101 Z" fill="#F8F7F2" stroke="#D5D8D2" stroke-width="0.6"/>
-  <!-- Cream silk bookmark ribbon -->
-  <path d="M37 95 L41 96 L38 103 L35 100 L33 102 Z" fill="#E8E6DC"/>
+
+  <!-- Soft celadon-sage mist backdrop -->
+  <rect width="1024" height="1024" fill="url(#mistBg)"/>
+
+  <!-- Deep twilight indigo Kura arch window -->
+  <path d="M 256 756 L 256 426 A 256 256 0 0 1 768 426 L 768 756 Z" fill="#1A2639"/>
+
+  <!-- Layered cinema projector light rays cast onto the open book -->
+  <g clip-path="url(#archClip)">
+    <polygon points="418,370 608,370 726,756 298,756" fill="url(#beamGrad)" opacity="0.45"/>
+    <polygon points="452,388 574,388 654,756 370,756" fill="url(#beamGrad)" opacity="0.72"/>
+    <polygon points="484,412 540,412 590,756 434,756" fill="#FFE099" opacity="0.52"/>
+  </g>
+
+  <!-- Luminous sunset crescent moon -->
+  <path d="M 498 302 A 94 94 0 1 0 602 426 A 78 78 0 1 1 498 302 Z" fill="url(#moonGrad)"/>
+
+  <!-- Architectural stepped open book at window sill -->
+  <g stroke="#1A2639" stroke-width="14" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M 206 832 L 294 706 Q 418 706 512 752 Q 606 706 730 706 L 818 832 Q 656 822 512 838 Q 368 822 206 832 Z" fill="#1A2639"/>
+    <path d="M 272 746 Q 404 736 502 778 L 502 742 Q 412 700 302 708 Z" fill="#FAF6E8" stroke="none"/>
+    <path d="M 752 746 Q 620 736 522 778 L 522 742 Q 612 700 722 708 Z" fill="#FAF6E8" stroke="none"/>
+    <path d="M 244 786 Q 392 768 502 806 L 502 786 Q 398 748 264 762 Z" fill="#DCE5DD" stroke="none"/>
+    <path d="M 780 786 Q 632 768 522 806 L 522 786 Q 626 748 760 762 Z" fill="#DCE5DD" stroke="none"/>
+    <path d="M 224 818 Q 382 798 502 828 L 502 812 Q 388 782 238 798 Z" fill="#CBD7CE" stroke="none"/>
+    <path d="M 800 818 Q 642 798 522 828 L 522 812 Q 636 782 786 798 Z" fill="#CBD7CE" stroke="none"/>
+  </g>
 </svg>

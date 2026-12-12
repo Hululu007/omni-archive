@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omni_archive/core/models/media_mode.dart';
 import 'package:omni_archive/core/state/app_controller.dart';
+import 'package:omni_archive/features/reader/novel_reader_page.dart';
 import 'package:omni_archive/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -315,6 +316,55 @@ void main() {
       await controller2.initialize();
       expect(controller2.shelfItemsForMode(MediaMode.novel), hasLength(1));
       expect(controller2.shelfItemsForMode(MediaMode.novel).first.id, 'sample_nv_1');
+    },
+  );
+
+  testWidgets(
+    'NovelReaderPage edge & text taps immediately toggle chrome with zero SelectableText swallowing',
+    (tester) async {
+      _setPhoneViewport(tester);
+      final controller = AppController();
+      await controller.initialize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NovelReaderPage(
+            controller: controller,
+            itemId: 'sample_nv_1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Chrome starts visible (ReaderChromeLayer Offstage is false)
+      Offstage headerOffstage() => tester.widget<Offstage>(
+        find.descendant(
+          of: find.byKey(const ValueKey('reader-chrome-header')),
+          matching: find.byType(Offstage),
+        ),
+      );
+
+      expect(headerOffstage().offstage, isFalse);
+
+      // Tap LEFT edge (x = 12, y = 420) -> hides chrome immediately
+      await tester.tapAt(const Offset(12, 420));
+      await tester.pumpAndSettle();
+      expect(headerOffstage().offstage, isTrue);
+
+      // Tap RIGHT edge (x = 400, y = 420 on 412dp screen) -> reveals chrome immediately
+      await tester.tapAt(const Offset(400, 420));
+      await tester.pumpAndSettle();
+      expect(headerOffstage().offstage, isFalse);
+
+      // Tap CENTER directly over paragraph text -> hides chrome immediately
+      await tester.tapAt(const Offset(206, 320));
+      await tester.pumpAndSettle();
+      expect(headerOffstage().offstage, isTrue);
+
+      // Tap CENTER directly over paragraph text again -> reveals chrome immediately
+      await tester.tapAt(const Offset(206, 320));
+      await tester.pumpAndSettle();
+      expect(headerOffstage().offstage, isFalse);
     },
   );
 }

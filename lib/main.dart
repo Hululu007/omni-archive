@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/sources/system_proxy_installer.dart';
 import 'core/state/app_controller.dart';
+import 'core/theme/archive_motion.dart';
 import 'core/theme/archive_theme.dart';
 import 'features/shell/home_shell.dart';
 
@@ -53,6 +54,7 @@ class _OmniArchiveAppState extends State<OmniArchiveApp> {
         title: '书影馆 · Kura',
         debugShowCheckedModeBanner: false,
         locale: const Locale('zh', 'CN'),
+        scrollBehavior: const NovelScrollBehavior(),
         themeMode: _controller.themeMode,
         theme: ArchiveTheme.light(),
         darkTheme: ArchiveTheme.dark(),
