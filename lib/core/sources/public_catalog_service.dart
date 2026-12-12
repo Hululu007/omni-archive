@@ -514,6 +514,152 @@ class PublicCatalogService {
     return items;
   }
 
+  /// Fetch dedicated Japanese Light Novel catalog from Bangumi's official
+  /// Search API (`type=1` Books, `tag=["轻小说"]`) supporting sub-sorts:
+  /// - `heat`: 热门轻小说
+  /// - `rank`: 轻小说评分榜
+  /// - `date`: 最新连载
+  /// - `anime`: 动画化原作 (`tag=["轻小说", "动画化"]`)
+  Future<List<MediaArchiveItem>> fetchBangumiLightNovels({
+    String sort = 'heat',
+    bool forceRefresh = false,
+  }) async {
+    final cacheKey = 'bangumi_light_novel_$sort';
+    final cached = _cache[cacheKey];
+    if (!forceRefresh &&
+        cached != null &&
+        DateTime.now().difference(cached.at) < _cacheTtl) {
+      return cached.items;
+    }
+
+    final isAnimeAdapt = sort == 'anime';
+    final apiSort = switch (sort) {
+      'rank' => 'rank',
+      'date' => 'match',
+      _ => 'heat',
+    };
+    final tags = isAnimeAdapt ? const ['轻小说', '动画化'] : const ['轻小说'];
+    final sortLabel = switch (sort) {
+      'rank' => '轻小说评分榜',
+      'date' => '轻小说新作',
+      'anime' => '动画化轻小说',
+      _ => '热门轻小说',
+    };
+
+    List<dynamic>? list;
+    try {
+      const searchUrl = 'https://api.bgm.tv/v0/search/subjects?limit=25&offset=0';
+      final body = jsonEncode({
+        'sort': apiSort,
+        'filter': {
+          'type': [1],
+          'tag': tags,
+        },
+      });
+      final res = await _client
+          .post(
+            _fetchUri(searchUrl),
+            headers: const {
+              'Content-Type': 'application/json',
+              'User-Agent': 'KuraArchive/1.0 (https://bgm.tv)',
+            },
+            body: body,
+          )
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(
+          utf8.decode(res.bodyBytes, allowMalformed: true),
+        );
+        if (decoded is Map && decoded['data'] is List) {
+          list = decoded['data'] as List;
+        }
+      }
+    } catch (_) {
+      // Fall through to GET subject catalog fallback below.
+    }
+
+    // Fallback to public GET subjects catalog if POST search fails (e.g. proxy restriction).
+    if (list == null || list.isEmpty) {
+      final fallback = await fetchBangumiNovelRank(forceRefresh: forceRefresh);
+      final relabeled = [
+        for (final it in fallback)
+          it.copyWith(
+            sourceId: 'public_light_novel',
+            sourceLabel: sortLabel,
+          ),
+      ];
+      _cache[cacheKey] = (at: DateTime.now(), items: relabeled);
+      return relabeled;
+    }
+
+    final items = <MediaArchiveItem>[];
+    for (var i = 0; i < list.length; i++) {
+      final raw = list[i];
+      if (raw is! Map) continue;
+      final idStr = raw['id']?.toString() ?? '';
+      final nameCn = raw['name_cn']?.toString().trim() ?? '';
+      final nameOrig = raw['name']?.toString().trim() ?? '';
+      final title = nameCn.isNotEmpty ? nameCn : nameOrig;
+      if (idStr.isEmpty || title.isEmpty) continue;
+      final images = raw['images'] as Map?;
+      final rawCover =
+          images?['large']?.toString() ??
+          images?['common']?.toString() ??
+          images?['medium']?.toString() ??
+          '';
+      final rating = raw['rating'] as Map?;
+      final score = (rating?['score'] as num?)?.toDouble();
+      final summary = raw['summary']?.toString().trim() ?? '';
+      final metaTags = raw['meta_tags'] is List
+          ? [for (final t in raw['meta_tags'] as List) t.toString().trim()]
+          : const <String>[];
+      final dateStr = raw['date']?.toString().trim() ?? '';
+      final isComplete = metaTags.any((t) => t.contains('完结'));
+      final palette = _palettes[title.hashCode.abs() % _palettes.length];
+      final rankTag = 'LN ${(i + 1).toString().padLeft(2, '0')}';
+
+      items.add(
+        MediaArchiveItem(
+          id: 'public_ln_${sort}_$idStr',
+          numericCode: 20000 + (idStr.hashCode.abs() % 19000),
+          mode: MediaMode.novel,
+          title: title,
+          creator: nameOrig.isNotEmpty && nameOrig != title
+              ? nameOrig
+              : '日本轻小说',
+          sourceId: 'public_light_novel',
+          sourceLabel: sortLabel,
+          statusLabel: [
+            if (isComplete) '已完结' else '轻小说',
+            if (score != null && score > 0) '★ ${score.toStringAsFixed(1)}',
+          ].join(' · '),
+          isComplete: isComplete,
+          year: dateStr.length >= 4 ? dateStr.substring(0, 4) : '',
+          rating: score != null && score > 0 ? score.toStringAsFixed(1) : '',
+          badge: rankTag,
+          description: summary.isNotEmpty
+              ? summary
+              : '$sortLabel 第 ${i + 1} 位，点击优先匹配已导入的轻小说文库 / 轻小说书源阅读。',
+          tags: [
+            '轻小说',
+            for (final t in metaTags.where((x) => x.isNotEmpty && x != '小说').take(4))
+              t,
+          ],
+          coverUrl: rawCover.isNotEmpty
+              ? _coverUri(rawCover, headers: const {'Referer': 'https://bgm.tv/'})
+              : null,
+          accentColor: palette.$1,
+          secondaryColor: palette.$2,
+          remoteId: idStr,
+          detailLoaded: false,
+        ),
+      );
+    }
+
+    _cache[cacheKey] = (at: DateTime.now(), items: items);
+    return items;
+  }
+
   /// Fetch Bangumi's public high-rated Light Novel / Novel ranking (`type=1&cat=1002&sort=rank`).
   Future<List<MediaArchiveItem>> fetchBangumiNovelRank({
     bool forceRefresh = false,

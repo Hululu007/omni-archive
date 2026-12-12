@@ -1,4 +1,4 @@
-# OmniArchive 架构说明
+# 书影馆 · Kura 架构说明
 
 > 本项目的界面美学与立体书架/液态玻璃交互体系参考自开源项目 [P5UEDGK/Wenku8_Flutter](https://github.com/P5UEDGK/Wenku8_Flutter)（基于 [MewX/LightNovelLibrary_Wenku8_Android](https://github.com/MewX/LightNovelLibrary_Wenku8_Android)）。
 

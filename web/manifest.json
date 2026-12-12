@@ -1,11 +1,11 @@
 {
-    "name": "omni_archive",
-    "short_name": "omni_archive",
+    "name": "书影馆 · Kura",
+    "short_name": "书影馆",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F1F2ED",
+    "theme_color": "#F1F2ED",
+    "description": "书影馆 · Kura — 跨平台小说、轻小说、漫画、影视与动漫阅读播放客户端",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

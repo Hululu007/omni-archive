@@ -50,7 +50,7 @@ class _OmniArchiveAppState extends State<OmniArchiveApp> {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) => MaterialApp(
-        title: '归档阅读器 · OmniArchive',
+        title: '书影馆 · Kura',
         debugShowCheckedModeBanner: false,
         locale: const Locale('zh', 'CN'),
         themeMode: _controller.themeMode,

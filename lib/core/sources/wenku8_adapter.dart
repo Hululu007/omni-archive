@@ -21,6 +21,38 @@ class Wenku8SourceAdapter {
     'org.mewx.wenku8/legacy_api',
   );
 
+  /// Identifies dedicated Light Novel sources (Wenku8 protocol OR user-imported
+  /// light-novel Legado sites such as 轻小说文库 / 哔哩轻小说 / 真白萌 / 轻之国度 / ESJ).
+  static bool isDedicatedLightNovelSource(SourceDefinition source) {
+    if (source.protocol == SourceProtocol.wenku8) return true;
+    final hay =
+        '${source.name} ${source.description} ${source.originUrl ?? ''} ${source.config['bookSourceUrl'] ?? ''} ${source.config['bookSourceGroup'] ?? ''}'
+            .toLowerCase();
+    return hay.contains('轻小说') ||
+        hay.contains('文库') ||
+        hay.contains('日轻') ||
+        hay.contains('wenku8') ||
+        hay.contains('linovelib') ||
+        hay.contains('bilinovel') ||
+        hay.contains('masiro') ||
+        hay.contains('esjzone') ||
+        hay.contains('lightnovel') ||
+        hay.contains('真白萌') ||
+        hay.contains('轻之国度') ||
+        hay.contains('轻书架');
+  }
+
+  /// Parse Wenku8 `action=book&do=intro` XML or plain-text synopsis.
+  static String parseIntroXml(String source) {
+    final trimmed = source.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      return XmlDocument.parse(trimmed).rootElement.innerText.trim();
+    } on XmlException {
+      return trimmed;
+    }
+  }
+
   final http.Client _client;
 
   /// Parse Wenku8 XML chapter list (`<package><volume vid="..."><chapter cid="...">`).
@@ -88,12 +120,21 @@ class Wenku8SourceAdapter {
       final title = fields['Title'] ?? fields['title'] ?? '文库档案 #$aid';
       final author = fields['Author'] ?? fields['author'] ?? '未知作者';
       final status = fields['BookStatus'] ?? '';
-      final isComplete = status.contains('完结') || status == '1';
+      final isComplete =
+          status == '1' ||
+          (!status.contains('未') &&
+              !status.contains('连载') &&
+              (status.contains('完结') || status.contains('已完成')));
+      final defaultCover =
+          'https://img.wenku8.com/image/${aid ~/ 1000}/$aid/${aid}s.jpg';
       final coverUrl = fields['Cover']?.isNotEmpty == true
           ? fields['Cover']
           : (imageBase.isNotEmpty
                 ? '${imageBase.replaceAll(RegExp(r'/+$'), '')}/${aid ~/ 1000}/$aid/${aid}s.jpg'
-                : null);
+                : defaultCover);
+      final intro = (fields['IntroPreview'] ?? fields['intro'] ?? '')
+          .replaceAll(RegExp(r'[\s\u3000]+'), ' ')
+          .trim();
 
       items.add(
         MediaArchiveItem(
@@ -106,12 +147,18 @@ class Wenku8SourceAdapter {
           sourceLabel: source.name,
           statusLabel: isComplete ? '已完结' : '连载中',
           isComplete: isComplete,
-          description: fields['IntroPreview'] ?? fields['intro'] ?? '',
+          year: (fields['LastUpdate'] ?? '').length >= 4
+              ? fields['LastUpdate']!.substring(0, 4)
+              : '',
+          badge: 'WK',
+          description: intro,
           tags: (fields['Tags'] ?? '')
-              .split(RegExp(r'[\s,，/]+'))
-              .where((t) => t.isNotEmpty)
+              .split(RegExp(r'[\s\u3000·,，、;；|/]+'))
+              .where((t) => t.isNotEmpty && t != '轻小说')
               .toList(),
           coverUrl: coverUrl,
+          remoteId: aid.toString(),
+          detailLoaded: false,
         ),
       );
     }

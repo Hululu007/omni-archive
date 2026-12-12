@@ -1,5 +1,5 @@
 name: omni_archive
-description: "全能档案阅读与影音客户端 — 奶白玻璃档案美学，集合小说（Wenku8/Legado）、漫画（Venera JS）、影视与动漫（HGhub HPP 1.0）于一体。"
+description: "书影馆 · Kura — 跨平台多模态阅读与影音聚合客户端，采用轻小说文库暖纸液态玻璃美学，融合小说、轻小说、漫画、影视与动漫。"
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -33,4 +33,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon.svg
+    - assets/icon.png
     - assets/sources/

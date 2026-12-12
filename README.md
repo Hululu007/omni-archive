@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/icon.svg" width="64" height="64" alt="OmniArchive Logo">
+  <img src="assets/icon.png" width="112" height="112" style="border-radius: 24px;" alt="书影馆 · Kura Logo">
 </p>
 
-<h1 align="center">归档阅读器 · OmniArchive</h1>
+<h1 align="center">书影馆 · Kura</h1>
 
 <p align="center">
   基于 <strong>Flutter</strong> 打造的跨平台多模态阅读与影音聚合客户端（Android / iOS / macOS / Windows / Linux / Web）。<br>
-  以开源项目 <a href="https://github.com/P5UEDGK/Wenku8_Flutter"><strong>Wenku8_Flutter</strong></a> 的暖纸归档美学与液态玻璃交互为蓝本，将 <strong>小说、漫画、影视、动漫</strong> 四大模式统一于同一套克制、立体的视觉语言之中。
+  以开源项目 <a href="https://github.com/P5UEDGK/Wenku8_Flutter"><strong>Wenku8_Flutter</strong></a> 的暖纸归档美学与液态玻璃交互为蓝本，将 <strong>小说 / 轻小说、漫画、影视、动漫</strong> 统一于同一套克制、立体的视觉语言之中。
 </p>
 
 > **原项目引用与致谢（Attribution）**：本项目的暖白纸面归档视觉系统、3D 斜轴立体书架动效、悬浮奶白液态玻璃 Dock、渐进羽化边栏、图书详情页骨架屏与 4 页签悬浮阅读设置交互，深度参考并致敬了 **[P5UEDGK/Wenku8_Flutter](https://github.com/P5UEDGK/Wenku8_Flutter)**（及其上游 **[MewX/LightNovelLibrary_Wenku8_Android](https://github.com/MewX/LightNovelLibrary_Wenku8_Android)**）。本项目遵循 **GPL-2.0** 开源协议发布，并在文末完整列出全部参考与兼容的开源生态项目。
@@ -31,7 +31,7 @@
 
 ### 3. Android 独立原生运行时与多生态源兼容
 - **全生态协议解析（用户自行导入）**：
-  - **轻小说文库**：Wenku8 XML 目录/搜索/插图协议与自建中继配置。
+  - **轻小说专属通道**：完整对齐 `Wenku8_Flutter` 的 XML 目录/搜索/简介/内嵌插图协议（支持 `最近更新 / 总人气 / 总推荐 / 最新入库 / 已完结 / 动画化` 排序），在小说发现页「轻小说」分区优先隔离调度 Wenku8 及轻小说专属书源，并内置 Bangumi 轻小说公开目录（15,800+ 日轻）做无源兜底门面。
   - **小说书源**：Legado / 开源阅读 JSON 书源（支持 CSS / XPath / JSONPath / 正则、GBK 编码、Cookie 持久化与目录/正文分页自动拼接）。
   - **漫画源**：Venera `ComicSource` `.js` 插件与 `index.json` 仓库。
   - **影视 / 动漫源**：TVBox / 影视仓（含 Base64 / `**` 图片隐写 / AES 脱壳与 `csp_XBPQ`）、苹果 CMS（MacCMS 直链过滤）、Kazumi XPath 规则、HGhub HPP 1.0 `.js` 订阅与 M3U 播放列表。

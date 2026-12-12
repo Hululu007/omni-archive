@@ -856,13 +856,28 @@ class NativeDirectRuntime {
     required SourceDefinition source,
     required String wenkuAction,
   }) async {
+    final transport = source.config['transport']?.toString().trim() ?? 'http_relay';
+    final normalizedAction = wenkuAction.contains('&t=')
+        ? wenkuAction
+        : '$wenkuAction&t=0';
+
+    if (transport == 'native_channel') {
+      final text = await Wenku8SourceAdapter.legacyNativeChannel
+          .invokeMethod<String>('request', {'action': normalizedAction});
+      if (text == null || text.trim().isEmpty) {
+        throw const FormatException('原生 Wenku8 通道未返回数据，请确认构建包含原生运行库或改用 HTTP 中继');
+      }
+      return text;
+    }
+
     final baseUrl = source.config['baseUrl']?.toString().trim() ?? '';
     if (baseUrl.isEmpty) {
       throw const FormatException('请先在「源库 → 轻小说文库」填写接口或中转地址');
     }
     final method =
         source.config['method']?.toString().trim().toUpperCase() ?? 'POST';
-    final encoded = base64Encode(utf8.encode(wenkuAction));
+    final encoded = base64Encode(utf8.encode(normalizedAction));
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     final headers = <String, String>{
       'User-Agent': _defaultUa,
       ...source.defaultHeaders,
@@ -874,10 +889,13 @@ class NativeDirectRuntime {
         queryParameters: {
           ...base.queryParameters,
           'request': encoded,
-          'appver': '1.22',
+          'appver': '1.30',
+          'timetoken': '$nowMs',
         },
       );
-      res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 18));
+      res = await _client
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 18));
     } else {
       headers.putIfAbsent(
         'Content-Type',
@@ -887,7 +905,8 @@ class NativeDirectRuntime {
           .post(
             Uri.parse(baseUrl),
             headers: headers,
-            body: 'request=${Uri.encodeQueryComponent(encoded)}&appver=1.22',
+            body:
+                '&appver=1.30&request=${Uri.encodeQueryComponent(encoded)}&timetoken=$nowMs',
           )
           .timeout(const Duration(seconds: 18));
     }
@@ -2193,22 +2212,17 @@ class NativeDirectRuntime {
     final sort = tabId ?? 'lastupdate';
     final xml = await runWenku8(
       source: source,
-      wenkuAction: 'action=novellist&sort=$sort&page=1',
+      wenkuAction: 'action=novellist&sort=$sort&page=1&t=0',
     );
-    final items = Wenku8SourceAdapter.parseSearchXml(xml, source: source)
-        .map(
-          (item) => item.copyWith(
-            remoteId: item.numericCode.toString(),
-            detailLoaded: false,
-          ),
-        )
-        .toList();
+    final items = Wenku8SourceAdapter.parseSearchXml(xml, source: source);
     return SourceFeedResult(
       tabs: const [
         SourceFeedTab(id: 'lastupdate', label: '最近更新'),
-        SourceFeedTab(id: 'allvisit', label: '总点击榜'),
-        SourceFeedTab(id: 'allvote', label: '总推荐榜'),
+        SourceFeedTab(id: 'allvisit', label: '总人气'),
+        SourceFeedTab(id: 'allvote', label: '总推荐'),
         SourceFeedTab(id: 'postdate', label: '最新入库'),
+        SourceFeedTab(id: 'fullflag', label: '已完结'),
+        SourceFeedTab(id: 'anime', label: '动画化'),
       ],
       sectionTitle: source.name,
       items: items,

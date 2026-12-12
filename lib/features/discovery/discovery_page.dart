@@ -8,6 +8,7 @@ import '../../core/models/media_mode.dart';
 import '../../core/models/source_models.dart';
 import '../../core/sources/media_runtime_client.dart';
 import '../../core/sources/public_catalog_service.dart';
+import '../../core/sources/wenku8_adapter.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/archive_design.dart';
 import '../../widgets/archive_book_carousel.dart';
@@ -73,10 +74,26 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       keywords: [],
     ),
     _UnifiedCategory(
-      id: 'light',
+      id: 'dedicated_light_novel',
       label: '轻小说',
-      keywords: ['轻小说', '异世界', '二次元', '日轻', '文库', 'light'],
+      keywords: ['轻小说', '文库', '日轻', '异世界', 'light'],
     ),
+  ];
+
+  static const _wenku8Sorts = [
+    (id: 'lastupdate', label: '最近更新'),
+    (id: 'allvisit', label: '总人气'),
+    (id: 'allvote', label: '总推荐'),
+    (id: 'postdate', label: '最新入库'),
+    (id: 'fullflag', label: '已完结'),
+    (id: 'anime', label: '动画化'),
+  ];
+
+  static const _publicLnSorts = [
+    (id: 'heat', label: '热门轻小说'),
+    (id: 'rank', label: '轻小说评分榜'),
+    (id: 'anime', label: '动画化原作'),
+    (id: 'date', label: '新作推荐'),
   ];
 
   static const _mangaCategories = [
@@ -153,8 +170,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   final Map<MediaMode, bool> _explicitPublicBrowse = {};
   final Set<String> _aggInFlight = {};
   final Map<String, String> _aggErrorByKey = {};
+  String _selectedWenku8Sort = 'lastupdate';
+  String _selectedPublicLnSort = 'heat';
 
-  static bool _isPublicCategory(String catId) => catId.startsWith('public_');
+  static bool _isPublicCategory(String catId) =>
+      catId.startsWith('public_') || catId == 'dedicated_light_novel';
 
   List<_UnifiedCategory> _categoriesFor(MediaMode mode) => switch (mode) {
     MediaMode.novel => _novelCategories,
@@ -163,10 +183,33 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     MediaMode.anime => _animeCategories,
   };
 
-  String _aggKey(MediaMode mode, String catId, String sourceSig) =>
-      _isPublicCategory(catId)
-      ? '${mode.name}::$catId::public'
-      : '${mode.name}::$catId::$sourceSig';
+  String _aggKey(
+    MediaMode mode,
+    String catId,
+    String sourceSig, {
+    List<SourceDefinition> realSources = const [],
+  }) {
+    if (catId == 'dedicated_light_novel') {
+      final lnSources = realSources
+          .where(Wenku8SourceAdapter.isDedicatedLightNovelSource)
+          .toList();
+      final hasWenku8 = lnSources.any(
+        (s) => s.protocol == SourceProtocol.wenku8,
+      );
+      if (hasWenku8) {
+        final lnSig = ([for (final s in lnSources) s.id]..sort()).join(',');
+        return 'novel::ln_wenku8::$_selectedWenku8Sort::$lnSig';
+      }
+      if (lnSources.isNotEmpty) {
+        final lnSig = ([for (final s in lnSources) s.id]..sort()).join(',');
+        return 'novel::ln_sources::$lnSig';
+      }
+      return 'novel::ln_public::$_selectedPublicLnSort';
+    }
+    return _isPublicCategory(catId)
+        ? '${mode.name}::$catId::public'
+        : '${mode.name}::$catId::$sourceSig';
+  }
 
   Future<void> _loadAggregated(
     MediaMode mode,
@@ -175,7 +218,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     required String sourceSig,
     bool forceRefresh = false,
   }) async {
-    final key = _aggKey(mode, category.id, sourceSig);
+    final key = _aggKey(mode, category.id, sourceSig, realSources: sources);
     if (!forceRefresh) {
       if (_aggCache.containsKey(key)) return;
       final diskCached = widget.controller.feedCache.get(key);
@@ -194,6 +237,85 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     });
 
     try {
+      // Dedicated Light Novel pipeline (mirrors original Wenku8_Flutter):
+      // 1. User's Wenku8 source (`SourceProtocol.wenku8`) with Wenku8 sort tabs
+      // 2. User's dedicated Light Novel sources (哔哩轻小说 / 真白萌 / 轻小说文库 / 轻之国度)
+      // 3. Dedicated Bangumi Light Novel catalog (15,800+ Japanese light novels)
+      if (category.id == 'dedicated_light_novel') {
+        final lnSources = sources
+            .where(Wenku8SourceAdapter.isDedicatedLightNovelSource)
+            .toList();
+        final wenku8Sources = lnSources
+            .where((s) => s.protocol == SourceProtocol.wenku8)
+            .toList();
+
+        AggregatedFeedResult result;
+        if (wenku8Sources.isNotEmpty) {
+          final feed = await widget.controller.mediaRuntime.fetchFeed(
+            wenku8Sources.first,
+            mode: MediaMode.novel,
+            tabId: _selectedWenku8Sort,
+          );
+          result = AggregatedFeedResult(
+            items: feed.items,
+            respondedSourceCount: 1,
+            queriedSourceCount: 1,
+          );
+        } else if (lnSources.isNotEmpty) {
+          result = await widget.controller.mediaRuntime.fetchAggregatedFeed(
+            lnSources,
+            mode: MediaMode.novel,
+            categoryKeywords: const ['轻小说', '文库', '最近更新', '热门', '最新'],
+            maxSources: 6,
+            concurrency: 6,
+            onPartial: (partial) {
+              if (partial.items.isNotEmpty) {
+                unawaited(widget.controller.feedCache.put(key, partial));
+              }
+              if (!mounted) return;
+              setState(() {
+                _aggCache[key] = partial;
+                _aggErrorByKey.remove(key);
+              });
+            },
+          );
+          // If dedicated Legado light-novel sources only support search (empty explore),
+          // seamlessly back the discovery wall with Bangumi's dedicated Light Novel catalog!
+          if (result.items.isEmpty) {
+            final lnItems = await _publicCatalog.fetchBangumiLightNovels(
+              sort: _selectedPublicLnSort,
+              forceRefresh: forceRefresh,
+            );
+            result = AggregatedFeedResult(
+              items: lnItems,
+              respondedSourceCount: 1,
+              queriedSourceCount: lnSources.length,
+            );
+          }
+        } else {
+          final lnItems = await _publicCatalog.fetchBangumiLightNovels(
+            sort: _selectedPublicLnSort,
+            forceRefresh: forceRefresh,
+          );
+          result = AggregatedFeedResult(
+            items: lnItems,
+            respondedSourceCount: 1,
+            queriedSourceCount: 1,
+          );
+        }
+
+        if (result.items.isNotEmpty) {
+          unawaited(widget.controller.feedCache.put(key, result));
+        }
+        if (!mounted) return;
+        setState(() {
+          _aggInFlight.remove(key);
+          _aggCache[key] = result;
+          _aggErrorByKey.remove(key);
+        });
+        return;
+      }
+
       // Public metadata ranking pills (Qidian / Douban / Bangumi)
       if (_isPublicCategory(category.id)) {
         final items = switch (category.id) {
@@ -341,9 +463,22 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     // the active aggregation key or triggers infinite reload loops!
     final sortedIds = [for (final s in realSources) s.id]..sort();
     final sourceSig = sortedIds.join(',');
-    final aggKey = _aggKey(mode, activeCategory.id, sourceSig);
+    final aggKey = _aggKey(
+      mode,
+      activeCategory.id,
+      sourceSig,
+      realSources: realSources,
+    );
     final aggResult = _aggCache[aggKey] ?? widget.controller.feedCache.get(aggKey);
     final cacheLabel = widget.controller.feedCache.cacheAgeLabel(aggKey);
+    final dedicatedLnSources = mode == MediaMode.novel
+        ? realSources
+            .where(Wenku8SourceAdapter.isDedicatedLightNovelSource)
+            .toList()
+        : const <SourceDefinition>[];
+    final hasWenku8Source = dedicatedLnSources.any(
+      (s) => s.protocol == SourceProtocol.wenku8,
+    );
 
     // Stay in offline sample mode when no real sources are imported yet UNLESS
     // the user explicitly tapped a public ranking chart (or already cached it).
@@ -511,6 +646,67 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                         );
                       },
                     ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+
+        // Dedicated Light Novel sub-sort strip (Wenku8 NovelSort OR Bangumi Light Novel sub-sorts)
+        if (!useOfflineDemo &&
+            mode == MediaMode.novel &&
+            activeCategory.id == 'dedicated_light_novel') ...[
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final sort in hasWenku8Source
+                    ? _wenku8Sorts
+                    : _publicLnSorts)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: LiquidGlassPill(
+                      label: sort.label,
+                      fontSize: 11.5,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 5,
+                      ),
+                      selected: hasWenku8Source
+                          ? _selectedWenku8Sort == sort.id
+                          : _selectedPublicLnSort == sort.id,
+                      onTap: () {
+                        setState(() {
+                          if (hasWenku8Source) {
+                            _selectedWenku8Sort = sort.id;
+                          } else {
+                            _selectedPublicLnSort = sort.id;
+                          }
+                        });
+                        unawaited(
+                          _loadAggregated(
+                            mode,
+                            realSources,
+                            category: activeCategory,
+                            sourceSig: sourceSig,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                if (!hasWenku8Source)
+                  LiquidGlassPill(
+                    label: dedicatedLnSources.isEmpty
+                        ? '配置轻小说文库源 →'
+                        : '已接入 ${dedicatedLnSources.length} 个轻小说源',
+                    fontSize: 11.5,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    selected: false,
+                    onTap: widget.onOpenSourceHub,
                   ),
               ],
             ),

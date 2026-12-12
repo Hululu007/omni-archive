@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/archive_item.dart';
 import '../../core/models/media_mode.dart';
 import '../../core/models/source_models.dart';
+import '../../core/sources/wenku8_adapter.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/archive_design.dart';
 import '../../widgets/archive_cover_art.dart';
@@ -73,7 +74,16 @@ class _MediaDetailPageState extends State<MediaDetailPage>
     // automatically search all enabled novel/manga sources by title and bind
     // the fastest matching source with real chapters while filling 「换源」!
     if (item.sourceId.startsWith('public_')) {
-      final pool = widget.controller.realOnlineSourcesFor(item.mode);
+      final rawPool = widget.controller.realOnlineSourcesFor(item.mode);
+      // For Light Novel catalog items, prioritize dedicated Wenku8 / Light Novel sources first!
+      final pool = item.sourceId == 'public_light_novel'
+          ? [
+              for (final s in rawPool)
+                if (Wenku8SourceAdapter.isDedicatedLightNovelSource(s)) s,
+              for (final s in rawPool)
+                if (!Wenku8SourceAdapter.isDedicatedLightNovelSource(s)) s,
+            ]
+          : rawPool;
       if (pool.isEmpty) {
         if (!mounted) return;
         setState(() {

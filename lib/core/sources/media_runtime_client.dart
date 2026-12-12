@@ -836,7 +836,7 @@ class MediaRuntimeClient {
         final data = await _postJson('/api/wenku8/run', {
           'config': source.config,
           'defaultHeaders': source.defaultHeaders,
-          'wenkuAction': 'action=novellist&sort=$sort&page=1',
+          'wenkuAction': 'action=novellist&sort=$sort&page=1&t=0',
         });
         final xml = data['raw']?.toString() ?? '';
         final items = Wenku8SourceAdapter.parseSearchXml(xml, source: source)
@@ -855,9 +855,11 @@ class MediaRuntimeClient {
         return SourceFeedResult(
           tabs: const [
             SourceFeedTab(id: 'lastupdate', label: '最近更新'),
-            SourceFeedTab(id: 'allvisit', label: '总点击榜'),
-            SourceFeedTab(id: 'allvote', label: '总推荐榜'),
+            SourceFeedTab(id: 'allvisit', label: '总人气'),
+            SourceFeedTab(id: 'allvote', label: '总推荐'),
             SourceFeedTab(id: 'postdate', label: '最新入库'),
+            SourceFeedTab(id: 'fullflag', label: '已完结'),
+            SourceFeedTab(id: 'anime', label: '动画化'),
           ],
           sectionTitle: source.name,
           items: items,
@@ -1237,19 +1239,27 @@ class MediaRuntimeClient {
         );
 
       case SourceProtocol.wenku8:
-        final rawXml = _useDirectNative
-            ? await _direct.runWenku8(
-                source: source,
-                wenkuAction: 'action=book&do=list&aid=$remoteId',
-              )
-            : (await _postJson('/api/wenku8/run', {
-                  'config': source.config,
-                  'defaultHeaders': source.defaultHeaders,
-                  'wenkuAction': 'action=book&do=list&aid=$remoteId',
-                }))['raw']?.toString() ??
-                '';
-        final entries = Wenku8SourceAdapter.parseChaptersXml(rawXml);
+        Future<String> callWenku(String action) async {
+          if (_useDirectNative) {
+            return _direct.runWenku8(source: source, wenkuAction: action);
+          }
+          final res = await _postJson('/api/wenku8/run', {
+            'config': source.config,
+            'defaultHeaders': source.defaultHeaders,
+            'wenkuAction': action,
+          });
+          return res['raw']?.toString() ?? '';
+        }
+
+        final results = await Future.wait([
+          callWenku('action=book&do=list&aid=$remoteId&t=0'),
+          callWenku('action=book&do=intro&aid=$remoteId&t=0')
+              .catchError((_) => ''),
+        ]);
+        final entries = Wenku8SourceAdapter.parseChaptersXml(results[0]);
+        final intro = Wenku8SourceAdapter.parseIntroXml(results[1]);
         return item.copyWith(
+          description: intro.isNotEmpty ? intro : item.description,
           lines: entries.isNotEmpty
               ? [MediaTrackLine(id: 'wenku8_toc', label: '分卷目录', entries: entries)]
               : item.lines,

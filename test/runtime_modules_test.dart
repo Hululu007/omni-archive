@@ -20,6 +20,7 @@ import 'package:omni_archive/core/sources/native_direct_runtime.dart';
 import 'package:omni_archive/core/sources/public_catalog_service.dart';
 import 'package:omni_archive/core/sources/remote_image_headers.dart';
 import 'package:omni_archive/core/sources/source_health_service.dart';
+import 'package:omni_archive/core/sources/wenku8_adapter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -966,6 +967,82 @@ window.__DATA__ = {"records": [
       expect(tts.isPlaying, isFalse);
 
       tts.dispose();
+    });
+  });
+
+  group('Dedicated Light Novel catalog & Wenku8 adapter', () {
+    test('identifies dedicated light-novel sources, parses Wenku8 intro/covers, and loads Bangumi light novels', () async {
+      const wenkuSrc = SourceDefinition(
+        id: 'w1',
+        name: '轻小说文库',
+        protocol: SourceProtocol.wenku8,
+        mediaModes: [MediaMode.novel],
+      );
+      const lnLegado = SourceDefinition(
+        id: 'ln1',
+        name: '哔哩轻小说',
+        protocol: SourceProtocol.legado,
+        mediaModes: [MediaMode.novel],
+        config: {'bookSourceUrl': 'https://www.linovelib.com'},
+      );
+      const webNovel = SourceDefinition(
+        id: 'wn1',
+        name: '笔趣阁',
+        protocol: SourceProtocol.legado,
+        mediaModes: [MediaMode.novel],
+        config: {'bookSourceUrl': 'https://www.biquge.test'},
+      );
+      expect(Wenku8SourceAdapter.isDedicatedLightNovelSource(wenkuSrc), isTrue);
+      expect(Wenku8SourceAdapter.isDedicatedLightNovelSource(lnLegado), isTrue);
+      expect(Wenku8SourceAdapter.isDedicatedLightNovelSource(webNovel), isFalse);
+
+      const xml = '''
+<result>
+  <item aid="2731">
+    <data name="Title" value="孤单一人异世界攻略"/>
+    <data name="Author" value="五示正司"/>
+    <data name="BookStatus" value="连载中"/>
+    <data name="Tags" value="穿越 奇幻 冒险"/>
+  </item>
+</result>''';
+      final parsed = Wenku8SourceAdapter.parseSearchXml(xml, source: wenkuSrc);
+      expect(parsed, hasLength(1));
+      expect(parsed.first.coverUrl, 'https://img.wenku8.com/image/2/2731/2731s.jpg');
+      expect(parsed.first.remoteId, '2731');
+      expect(parsed.first.detailLoaded, isFalse);
+      expect(Wenku8SourceAdapter.parseIntroXml('<intro>  高中生遥的异世界物语  </intro>'), '高中生遥的异世界物语');
+
+      final mockClient = MockClient((req) async {
+        expect(req.method, 'POST');
+        expect(req.url.path, '/v0/search/subjects');
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'total': 15804,
+              'data': [
+                {
+                  'id': 101114,
+                  'name': '無職転生',
+                  'name_cn': '无职转生',
+                  'summary': '转生到剑与魔法的世界。',
+                  'date': '2014-01-23',
+                  'rating': {'score': 8.2},
+                  'meta_tags': ['日本', '小说', '奇幻', '已完结'],
+                  'images': {'large': 'https://lain.bgm.tv/pic/cover/l/test.jpg'},
+                },
+              ],
+            }),
+          ),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final catalog = PublicCatalogService(client: mockClient);
+      final lightNovels = await catalog.fetchBangumiLightNovels(sort: 'heat');
+      expect(lightNovels, hasLength(1));
+      expect(lightNovels.first.title, '无职转生');
+      expect(lightNovels.first.sourceId, 'public_light_novel');
+      expect(lightNovels.first.isComplete, isTrue);
     });
   });
 }
